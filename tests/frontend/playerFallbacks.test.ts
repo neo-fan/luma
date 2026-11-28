@@ -120,8 +120,11 @@ describe("live page never shows two contradicting conclusions", () => {
   it("hides the stale failure bar while a new attempt is still connecting", () => {
     // 画面中央写「正在连接播放地址… 已等待 Ns」，顶上再挂一条上一轮的「播放失败」
     // 就是两个互相否决的结论同屏（2026-11-27 用户截图）。
-    expect(live).toContain("const attemptInFlight = resolving || reloading;");
-    expect(live).toContain("!attemptInFlight && (videoError || videoStage === \"single-line\")");
+    // 换线走 keepInstance 时 resolving 已 false、旧实例仍在播：那一帧也算在途。
+    expect(live).toContain("const attemptInFlight = resolving || reloading || streamSwitching;");
+    // 单线路判死阶段随自动换线一起删除：错误只有内核报错这一个来源。
+    expect(live).toContain("const videoFailure = !attemptInFlight && videoError");
+    expect(live).not.toContain("videoStage");
   });
 
   it("routes a single-line channel to a toast, never to a failure bar", () => {
@@ -194,9 +197,11 @@ describe("first-open player chunk preload", () => {
     // 顺序是契约：先拿内核、再 navigate。反过来就是先切路由、由 PlayerHost 的
     // Suspense 兜一块黑底 spinner——那正是用户反馈的「播放页首次 loading」。
     const goAt = body.indexOf("const go = () =>");
-    const loadAt = body.indexOf("void loadPlayerPage().then(go, go);");
+    const loadAt = body.indexOf("void loadPlayerPage().then(go, (err: unknown) => {");
     expect(goAt).toBeGreaterThanOrEqual(0);
     expect(loadAt).toBeGreaterThan(goAt);
+    // 失败不能再和成功走同一个 go：要复位 busy 并给用户可重试的出口。
+    expect(body).toContain("notify.error(\"打开播放器失败，请重试\")");
     // 等内核期间要留在详情页，并明确在等什么；重复点击只认第一次。
     expect(detail).toContain("正在打开播放器…");
     expect(body).toContain("bootPlayingRef.current");

@@ -91,8 +91,10 @@ describe("播放线路的等待期", () => {
     const detail = read("src/pages/DetailPage.tsx");
     expect(detail).toContain('className="icon-spin"');
     // 有地址就一定显示真正的动作文案，不能停在等待态。
-    const footer = blockAfter(detail, "footer={", "<div className=\"section\">");
-    expect(footer).toContain('resume ? "继续播放" : "播放第 1 集"');
+    const footer = blockAfter(detail, "footer={", '<div className="section">');
+    // 文案跟着落点走：续播写「继续播放」，手选了别的线路则写清是第几集
+    // （曾经恒为「播放第 1 集」，而实际播的是历史那条线的某一集）。
+    expect(footer).toContain('mainIsResume ? "继续播放" : `播放第 ${mainPlay.index + 1} 集`');
     expect(footer).toContain("正在获取剧集…");
   });
 });

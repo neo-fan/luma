@@ -28,6 +28,21 @@ interface EpisodePlayEntry {
 
 /** Map 的插入序即 FIFO 序；重复 set 先 delete 再插，刷新到队尾。 */
 const entries = new Map<string, EpisodePlayEntry>();
+/**
+ * 每个 key 的作废代次。解析不接 abort（IPC 无法中止），「刷新」作废之后
+ * 旧解析仍会完成；没有 epoch 它会在数秒后把刚作废的（可能坏的）地址写回，
+ * 下一次点击又命中它——刷新反而把坏地址钉死。写回必须带上开始时的 epoch。
+ */
+const epochs = new Map<string, number>();
+
+/** 当前作废代次；解析开始时取，写回前比对。 */
+export function episodePlayEpoch(
+  siteKey: string,
+  playFrom: string | undefined,
+  episodeUrl: string,
+): number {
+  return epochs.get(key(siteKey, playFrom, episodeUrl)) ?? 0;
+}
 
 /**
  * key 必须带线路名：同一集在不同线路下是不同的 token / 直链，
@@ -61,8 +76,13 @@ export function setEpisodePlayCache(
   episodeUrl: string,
   resolved: PlayResolved,
   now = Date.now(),
+  epoch?: number,
 ): void {
   if (!episodeUrl) {
+    return;
+  }
+  // 解析期间有人刷新 / 判死作废了这个 key：旧结果不能回写。
+  if (epoch !== undefined && epoch !== episodePlayEpoch(siteKey, playFrom, episodeUrl)) {
     return;
   }
   // 只缓存内置播放器能解码的 kind（与 usePlayerEngine.BUILTIN_KINDS 同口径；
@@ -89,10 +109,13 @@ export function invalidateEpisodePlayCache(
   playFrom: string | undefined,
   episodeUrl: string,
 ): void {
-  entries.delete(key(siteKey, playFrom, episodeUrl));
+  const k = key(siteKey, playFrom, episodeUrl);
+  entries.delete(k);
+  epochs.set(k, (epochs.get(k) ?? 0) + 1);
 }
 
 /** 清空（单测隔离用）。 */
 export function clearEpisodePlayCache(): void {
   entries.clear();
+  epochs.clear();
 }

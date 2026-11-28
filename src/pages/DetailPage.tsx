@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -146,7 +147,13 @@ export default function DetailPage({
   const [reverse, setReverse] = usePageState(`${detailKey}:reverse`, false);
 
   // 瞬时状态不缓存：刷新序号每次挂载归零，保证回退一定走缓存。
-  const [loading, setLoading] = useState(false);
+  /**
+   * 首帧就要是「正在获取」而不是「没有影片详情」：新源 / 重试时没有缓存、
+   * 没有交接实体，`vod` 为空而 effect 里的 `setLoading(true)` 还要等一拍，
+   * 那一帧会闪出空态错误页。loading 的初值必须由「这次进来本来就要取数」
+   * 派生，不能恒为 false。
+   */
+  const [loading, setLoading] = useState(bootstrap.needFetch);
   const [error, setError] = useState("");
   /**
    * 「当前源没给这部片详情」与「请求真的失败」要分开：
@@ -200,6 +207,10 @@ export default function DetailPage({
   /** 重新问一次源（错误页与「有内容但刷新失败」共用）。 */
   const retryDetail = () => {
     fallbackCancelRef.current = true;
+    // 同步进入 loading：点击这一帧就撤掉错误页 / 旧内容上的失败态，
+    // 不等 effect 再跑一拍（否则用户看到的是「点了没反应」）。
+    setLoading(true);
+    setError("");
     // 手动重试意味着用户不接受「这个源没详情」，把记忆清掉重新判定。
     noDetailSources.forget(siteKey);
     setReload((value) => value + 1);
@@ -542,25 +553,56 @@ export default function DetailPage({
   }, [lines, resume]);
 
   /**
+   * 主按钮真正的落点：**跟着用户选中的线路走**，只在「还在历史那条线上」时才续播。
+   *
+   * 以前主按钮直接用 `quickPlay`，而 `quickPlay` 只认历史记录（没历史就取
+   * `lines[0]`），于是出现两种「选了线路没效果」：
+   * - 有历史：用户在下面点了「速博」，点「继续播放」仍然播历史里的「金鹰」；
+   * - 没历史：点什么线路都还是第一条线的第 1 集。
+   * 手选线路本来就是为了换一条流，按钮却绕开它，等于这条交互是假的。
+   *
+   * 规则按「当前线路是不是历史那条」分两路，不做额外的状态标记：
+   * - 是（或从来没看过）→ 续播目标（`quickPlay`），保留「上次看到」语义；
+   * - 不是（用户手选了别的线）→ 该线路的对应集（同序号，集数不足夹到末集）。
+   */
+  const mainPlay = useMemo(() => {
+    const onResumeLine = !resume?.playFrom || line?.name === resume.playFrom;
+    if (onResumeLine && quickPlay) {
+      return quickPlay;
+    }
+    if (!line || line.episodes.length === 0) {
+      return null;
+    }
+    const index = quickPlay
+      ? Math.min(quickPlay.index, line.episodes.length - 1)
+      : 0;
+    return { line, episode: line.episodes[index], index };
+  }, [line, quickPlay, resume]);
+
+  /** 主按钮此刻是「继续播放」还是「播放第 N 集」：返回的就是续播目标本身。 */
+  const mainIsResume = Boolean(resume) && mainPlay === quickPlay;
+
+  /**
    * 「继续播放」目标预取：用户从历史回来时十有八九就点它，先替源站把
    * playerContent + resolve_play 跑完写进集级缓存，播放页命中即省掉 1~18s。
    *
    * 只在有 `resume` 时做——没看过这部剧时「从第一集开始」的意图弱得多，
    * 不值得每次进详情都无条件打一次源。每个集地址一次，避免状态抖动反复触发。
+   * 预取 `mainPlay` 而不是 `quickPlay`：用户手选线路后，按钮真正的落点是那条线。
    */
   const prefetchedRef = useRef(new Set<string>());
   useEffect(() => {
-    if (!resume || !quickPlay) {
+    if (!resume || !mainPlay) {
       return;
     }
-    const episode = quickPlay.episode;
-    const key = `${siteKey}|${quickPlay.line.name}|${episode.url}`;
+    const episode = mainPlay.episode;
+    const key = `${siteKey}|${mainPlay.line.name}|${episode.url}`;
     if (prefetchedRef.current.has(key)) {
       return;
     }
     prefetchedRef.current.add(key);
-    void prefetchEpisodePlay(siteKey, quickPlay.line.name, episode.url);
-  }, [resume, quickPlay, siteKey]);
+    void prefetchEpisodePlay(siteKey, mainPlay.line.name, episode.url);
+  }, [resume, mainPlay, siteKey]);
 
   /**
    * 点播放时先等播放器内核就位，再切路由——**加载这件事留在详情页上完成**。
@@ -576,6 +618,15 @@ export default function DetailPage({
    */
   const [bootPlaying, setBootPlaying] = useState(false);
   const bootPlayingRef = useRef(false);
+  const bootAliveRef = useRef(true);
+  useEffect(() => () => {
+    bootAliveRef.current = false;
+  }, []);
+  /** 复位必须同时清 ref 与 state：只清一个会把按钮永久锁死。 */
+  const resetBoot = useCallback(() => {
+    bootPlayingRef.current = false;
+    setBootPlaying(false);
+  }, []);
 
   const playEpisode = (target: PlayLine, episode: Episode) => {
     // 等内核期间重复点击（按钮 + 剧集格）只认第一次，避免连跳两次路由。
@@ -590,6 +641,9 @@ export default function DetailPage({
       putPlaySeed(siteKey, vod, episode.url);
     }
     const go = () => {
+      if (!bootAliveRef.current) {
+        return;
+      }
       navigate({
         name: "player",
         siteKey,
@@ -600,7 +654,25 @@ export default function DetailPage({
         playFrom: target.name,
       });
     };
-    void loadPlayerPage().then(go, go);
+    /**
+     * 三个出口都要收口：成功跳转、加载失败、以及 loader 永久不 settle 的
+     * 兜底超时。上一版只有 `then(go, go)` 且没有任何复位路径——只要路由没
+     * 真正切走（内核重建失败、导航被拦），按钮就永久停在「正在打开播放器…」，
+     * 之后所有剧集格点击都被第一行静默吞掉，零反馈。
+     */
+    void loadPlayerPage().then(go, (err: unknown) => {
+      if (!bootAliveRef.current) {
+        return;
+      }
+      resetBoot();
+      log.warn("player page load failed", { message: errorMessage(err) });
+      notify.error("打开播放器失败，请重试");
+    });
+    window.setTimeout(() => {
+      if (bootAliveRef.current && bootPlayingRef.current) {
+        resetBoot();
+      }
+    }, 8000);
   };
 
   const toggleFavorite = async () => {
@@ -986,13 +1058,13 @@ export default function DetailPage({
             <button
               type="button"
               className="btn btn--primary"
-              disabled={!quickPlay || bootPlaying}
+              disabled={!mainPlay || bootPlaying}
               onClick={() =>
-                quickPlay && playEpisode(quickPlay.line, quickPlay.episode)
+                mainPlay && playEpisode(mainPlay.line, mainPlay.episode)
               }
               title={
-                resume && quickPlay
-                  ? `上次看到：${resume.episodeName || `第 ${quickPlay.index + 1} 集`} · ${formatDuration(resume.positionMs ?? 0)}`
+                mainIsResume && mainPlay
+                  ? `上次看到：${resume?.episodeName || `第 ${mainPlay.index + 1} 集`} · ${formatDuration(resume?.positionMs ?? 0)}`
                   : undefined
               }
             >
@@ -1003,10 +1075,10 @@ export default function DetailPage({
                   <Icon name="refresh" className="icon-spin" />
                   正在打开播放器…
                 </>
-              ) : quickPlay ? (
+              ) : mainPlay ? (
                 <>
                   <Icon name="play" />
-                  {resume ? "继续播放" : "播放第 1 集"}
+                  {mainIsResume ? "继续播放" : `播放第 ${mainPlay.index + 1} 集`}
                 </>
               ) : loading ? (
                 /* 还在等播放串：与其给一个灰着的「播放第 1 集」（看起来像坏了），

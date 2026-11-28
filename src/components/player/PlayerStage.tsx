@@ -100,9 +100,15 @@ export default function PlayerStage({
   attemptKey,
   switching = false,
 }: PlayerStageProps) {
+  /**
+   * 错误卡只在「本轮没有在途」时成立。用户点换集 / 换线 / 换源的那一帧，
+   * `switching` 同步变 true，而上一轮判死文案仍是 engine 的机器状态——
+   * 不压住它，画面中央会一直挂着「播放失败」，看起来就是点了没反应。
+   */
+  const errorVisible = Boolean(playbackError) && !switching;
   // 统一的「忙」（仅无实例的解析类状态走自绘卡片）：解析 / 重新获取 / 无结果但已请求。
-  const pendingBusy = pending && !resolveError && !playbackError;
-  const busy = !playbackError && (resolving || reloading || recovering || pendingBusy);
+  const pendingBusy = pending && !resolveError && !errorVisible;
+  const busy = !errorVisible && (resolving || reloading || recovering || pendingBusy);
   const [waited, setWaited] = useState(0);
   const startedAt = useRef(0);
   useEffect(() => {
@@ -141,9 +147,13 @@ export default function PlayerStage({
       : "无法解析播放地址"
     : EXTERNAL_PLAY_FALLBACK.title;
 
-  if (playbackError) {
+  if (errorVisible) {
     // 已经拿到过可播地址、播放中/播放后才失败：错误压在画面上，不再转圈。
     overlay = { kind: "error", title: "播放失败", desc: playbackError };
+  } else if (switching) {
+    // 本轮切换在途：旧错误已撤销，实例还在、由 ArtPlayer 原生 loading 接管，
+    // 这里不留空也不会再画一张旧错误卡。
+    overlay = null;
   } else if (resolving) {
     // 解析分两阶段：问源拿直链 vs 交给反代建连，避免「一直转」被误判卡死。
     overlay = {

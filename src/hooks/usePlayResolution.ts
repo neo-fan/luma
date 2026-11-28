@@ -92,6 +92,8 @@ export interface PlayResolution {
    * 「同一个 playUrl 也能重新解析」的关键：不能把它做进依赖里的布尔开关。
    */
   reload: () => void;
+  /** 直播换台 / 换线：在点击事件里同步进入「换流中」，不靠 effect 补一拍。 */
+  beginSwitch: () => void;
 }
 
 /**
@@ -155,8 +157,29 @@ export function usePlayResolution({
    */
   const reload = useCallback(() => {
     invalidateEpisodePlayCache(siteKey, playFrom, playUrl);
+    // 点击这一帧就进入「重新获取中」并撤掉上一轮结论：effect 里的同名 state
+    // 要等下一次渲染才跑，期间用户看到的是旧错误卡 / 静止画面，像没点上。
+    setReloading(true);
+    setResolveError("");
+    setErrorPlayUrl("");
+    setResolveRetryable(false);
+    setVideoError("");
     setReloadNonce((value) => value + 1);
-  }, [siteKey, playFrom, playUrl]);
+  }, [siteKey, playFrom, playUrl, setVideoError]);
+
+  /**
+   * 直播换台 / 换线的同步入口：由点击事件调用，不等 effect。
+   * hook 内部 effect 仍会按 keepInstance 分支写同名 state，重复写入是幂等的；
+   * 真正收口在解析成功 / 失败那一处。
+   */
+  const beginSwitch = useCallback(() => {
+    setSwitching(true);
+    setResolving(false);
+    setStage("connecting");
+    setResolveError("");
+    setErrorPlayUrl("");
+    setVideoError("");
+  }, [setVideoError]);
   /** 上一次解析的地址组合：相同地址再次触发只可能是用户点了「刷新」。 */
   const lastSource = useRef("");
   /** 最近一次已落地的结果，用来区分「软刷新」与「effect 被重跑」。 */
@@ -337,7 +360,9 @@ export function usePlayResolution({
         }
         // 直播没有 playerContent 可问，UA 只能来自 lives[].ua。
         if (target.parser && alive) {
-          setSwitchTip(`解析来自「${target.parser}」`);
+          // 这条附带说明属于解析链，不能盖掉用户这轮切换的动作提示
+          // （两个写者写同一份 tip 时，后到的解析器名字会抹掉「正在切换到…」）。
+          setSwitchTip((prev) => prev || `解析来自「${target.parser}」`);
         }
         const result = await Promise.race([
           api.resolvePlay({
@@ -425,5 +450,6 @@ export function usePlayResolution({
     resolveRetryable,
     setResolved,
     reload,
+    beginSwitch,
   };
 }

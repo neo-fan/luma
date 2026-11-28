@@ -149,7 +149,8 @@ export default function PlayerPage({
     resolving,
     stage,
     reloading,
-    resolveError,
+    resolveError: rawResolveError,
+    errorPlayUrl,
     resolveRetryable,
     reload,
   } = usePlayResolution({
@@ -160,6 +161,12 @@ export default function PlayerPage({
     setSwitchTip,
     setVideoError,
   });
+  /**
+   * 解析错误带地址归属：hook 已经把「错误 + 当时的 playUrl」成对写入，但此前
+   * 没有任何消费方读它。换集点击后，新地址的 intent 已经乐观显示，旧地址的
+   * 解析错误却还挂在页面上，闪一帧再被下一轮清掉。这里统一过滤。
+   */
+  const resolveError = errorPlayUrl && errorPlayUrl !== playUrl ? "" : rawResolveError;
 
   /** 续播起点：再次打开同一影片时从历史 positionMs 跳过去；刷新重建时由 reloadRef 写入。 */
   const resumeMsRef = useRef(0);
@@ -701,7 +708,9 @@ export default function PlayerPage({
   useEffect(() => {
     // 已经有结论（错误卡）时不能同时压一句「源侧响应较慢，正在等待」——两条
     // 相反的判断叠在一起，用户不知道该等还是该换。判死即撤慢提示。
-    const text = playbackError ? "" : switchTip || slowNotice;
+    // 新一轮切换的提示优先级最高：点击那一帧就要显示，不能被上一轮的
+    // 判死结论压掉（那会变成「点了没反应」）。
+    const text = switchTip || (playbackError ? "" : slowNotice);
     engine.notice(text || null);
     if (!switchTip) {
       return;

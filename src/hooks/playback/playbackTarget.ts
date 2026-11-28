@@ -52,6 +52,22 @@ export function displayTarget(state: PlaybackState): PlaybackTarget {
 }
 
 /**
+ * 两次目标是否指向同一集。用于判断「这次落地是不是当前意图的落地」。
+ *
+ * 必须比 siteKey + vodId：跨源换源后，新旧目标可能同号同集，只比索引会把
+ * 新意图误判成已落地。
+ */
+export function sameTarget(a: PlaybackTarget | null | undefined, b: PlaybackTarget): boolean {
+  return Boolean(
+    a &&
+      a.siteKey === b.siteKey &&
+      a.vodId === b.vodId &&
+      a.lineIndex === b.lineIndex &&
+      a.episodeIndex === b.episodeIndex,
+  );
+}
+
+/**
  * 选集面板的「浏览态」：用户点了线路 chip，只想看那条线路的剧集表，不动播放。
  *
  * 它**不是第二份真源**，只是一个相对播放目标的覆盖，并带上发起时的目标线路
@@ -128,7 +144,13 @@ export function playbackReducer(
     case "intent":
       return { ...state, intent: action.target };
     case "commit":
-      return { committed: action.target, intent: null };
+      // 旧切换迟到落地时，绝不能连用户的新意图一起清掉。上一版无条件
+      // `intent: null`，一次 15s 的慢切会让 UI 闪回旧集，直到新切换自己落地。
+      // committed 仍按落地结果写（画面确实已经是那一集），只保留更新的意图。
+      return {
+        committed: action.target,
+        intent: sameTarget(state.intent, action.target) ? null : state.intent,
+      };
     case "cancel":
       return state.intent ? { ...state, intent: null } : state;
     case "reset":

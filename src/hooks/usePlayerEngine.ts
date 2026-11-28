@@ -634,10 +634,27 @@ export function usePlayerEngine({
      * 清空并回收），连看几千集也不会增长。
      */
     const switchDisposers = new Set<() => void>();
+    /**
+     * 在途等待者的**结算器**（不只是资源回收器）。
+     *
+     * 上一版 `disposeSwitchCycle` 只清 timer / listener：被新一轮抢占的那次
+     * `switchSource` 里 `await` 的 Promise 永远不 resolve，调用方的 commitGate
+     * 与 switchQueue 的 `running` 一起永久挂着——之后所有换集 / 换线只进队列、
+     * 一次都不执行。回收资源与结算等待者是两件事，这里必须都做。
+     */
+    const switchSettlers = new Set<() => void>();
     const trackSwitchDisposer = (dispose: () => void): void => {
       switchDisposers.add(dispose);
     };
+    const trackSwitchSettler = (settle: () => void): void => {
+      switchSettlers.add(settle);
+    };
     const disposeSwitchCycle = (): void => {
+      // 先结算（让所有 await 返回、上层锁与队列释放），再拆资源。
+      for (const settle of switchSettlers) {
+        settle();
+      }
+      switchSettlers.clear();
       for (const dispose of switchDisposers) {
         dispose();
       }
@@ -747,7 +764,21 @@ export function usePlayerEngine({
         hasPlayed: sessionHasPlayed,
         isFailed: () => sessionActorRef.current?.getSnapshot().matches("failed") ?? false,
         failover: (cause: FailoverCause, detail: string) => {
-          sessionActorRef.current?.send({ type: "FAILED", cause, detail });
+          const actor = sessionActorRef.current;
+          if (!actor) {
+            return;
+          }
+          /**
+           * 新一轮切换已在途时，旧解码器的 fatal 属于**上一个会话**，不能判死
+           * 新会话。`switchSource` 先 USER_SWITCH、后 teardown，中间窗口里旧
+           * hls 的 fatal 会打到刚进 switching 的新会话上；而 MEDIA_ALIVE /
+           * SWITCH_ATTACHED 在 failed 状态没有出边，机器从此卡在 failed——
+           * 画面正常在播，界面却一直挂着错误卡。
+           */
+          if (actor.getSnapshot().matches("switching")) {
+            return;
+          }
+          actor.send({ type: "FAILED", cause, detail });
         },
         invalidateAddress: () => onPlayFailedRef.current?.("hlsFatal"),
       },
@@ -1230,6 +1261,13 @@ export function usePlayerEngine({
       // 换集 = USER_SWITCH，续播意图如实带入；要不要播由机器的 wantsResume 守卫决定。
       sessionActorRef.current?.send({ type: "USER_SWITCH", url, resumeIntent: wasPlaying });
       /**
+       * 本轮会话代次在 USER_SWITCH **之后立刻**捕获。上一版是在两个 `await`
+       * 之后才 `sessionGen()`：那时代次可能已经被后一次点击推进，旧流程会拿
+       * 新代次宣布「新集就绪」，让机器提前离开 switching。所有后续校验都用
+       * 这个捕获值，而不是事后读当前值。
+       */
+      const cycleGen = sessionGen();
+      /**
        * 偏好沿用（与新建实例同一套纪律）：原地换集同样会被 ArtPlayer 把
        * playbackRate 重置回 1、把 volume 恢复成它缓存的 100%——那不是用户
        * 动作，静默期必须按切换前的有效值重新立起来，否则倍速被冲成 1 还
@@ -1324,8 +1362,15 @@ export function usePlayerEngine({
         new Promise<void>((resolve) => {
           const timer = window.setTimeout(resolve, SWITCH_URL_ATTACH_CAP_MS);
           trackSwitchDisposer(() => window.clearTimeout(timer));
+          // 被抢占时 disposeSwitchCycle 会 resolve 这里：上一轮必须能走到
+          // 下面的代次校验并退出，绝不能把 commitGate / 队列一起挂死。
+          trackSwitchSettler(resolve);
         }),
       ]);
+      // 被后一轮抢占：后面的音量/倍速/等待画面全是旧轮的副作用，一步都不做。
+      if (sessionGen() !== cycleGen) {
+        return;
+      }
       // 倍速先立起来：ratechange 在静默期内只会「纠正回切换前的倍速」，
       // 顺带把 ArtPlayer 稍后恢复的默认 1 也一并压掉。
       if (Math.abs(video.playbackRate - swRate) > 0.01) {
@@ -1348,8 +1393,9 @@ export function usePlayerEngine({
        * 「点了没反应」。15s 封顶：出画 / 被更新一轮切换取代 / 超时都收敛，
        * 坏源的善后由看门狗与慢提示接管，按钮不能永远转。
        */
-      const gen = sessionGen();
+      const gen = cycleGen;
       await new Promise<void>((resolve) => {
+        let settled = false;
         const disposeWaiter = () => {
           video.removeEventListener("loadeddata", onAlive);
           video.removeEventListener("playing", onAlive);
@@ -1357,9 +1403,13 @@ export function usePlayerEngine({
           window.clearTimeout(cap);
         };
         const finish = (aliveCheck: boolean) => {
+          if (settled) {
+            return;
+          }
           if (aliveCheck && sessionGen() !== gen) {
             return; // 「出画」快路径只认最新一轮；在途旧切换不该宣布新集就绪
           }
+          settled = true;
           disposeWaiter();
           resolve();
         };
@@ -1377,6 +1427,9 @@ export function usePlayerEngine({
         // 登记给「新一轮切换 / effect cleanup」兜底：正常收口时 disposeWaiter
         // 已跑过一次，再跑是幂等的 removeEventListener/clearTimeout no-op。
         trackSwitchDisposer(disposeWaiter);
+        // dispose 同时清 cap 与 listener；没有这个结算器，被抢占的那次会
+        // 永远停在这个 await 上，整条切换链从此死亡。
+        trackSwitchSettler(() => finish(false));
         video.addEventListener("loadeddata", onAlive);
         video.addEventListener("playing", onAlive);
         video.addEventListener("timeupdate", onAlive);

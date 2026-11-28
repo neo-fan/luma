@@ -44,6 +44,7 @@ describe("a dead line always surfaces a visible failure", () => {
     expect(page).toContain("const playbackError = videoError || engine.sessionFailure;");
     expect(page).toContain("playbackError={playbackError}");
     // 有结论时不再显示「正在等」，否则用户不知道该等还是该换。
-    expect(page).toContain('const text = playbackError ? "" : switchTip || slowNotice;');
+    // 本轮切换提示优先：点下去那一帧就要显示，不能被上一轮判死结论压掉。
+    expect(page).toContain('const text = switchTip || (playbackError ? "" : slowNotice);');
   });
 });

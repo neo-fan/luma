@@ -10,6 +10,7 @@ import {
   EPISODE_PLAY_CACHE_MAX,
   EPISODE_PLAY_TTL_MS,
   clearEpisodePlayCache,
+  episodePlayEpoch,
   getEpisodePlayCache,
   invalidateEpisodePlayCache,
   setEpisodePlayCache,
@@ -87,10 +88,25 @@ describe("episodePlayCache", () => {
     expect(getEpisodePlayCache("s", "l", "ep2", now)).toBeNull();
   });
 
+  it("刷新作废后，旧解析迟到写回被拒绝（坏地址不会复活）", () => {
+    const now = 1_000_000;
+    setEpisodePlayCache("s", "l", "ep", resolved("https://cdn/old.m3u8"), now);
+    const epoch = episodePlayEpoch("s", "l", "ep");
+    invalidateEpisodePlayCache("s", "l", "ep");
+    // 解析在途不接 abort：数秒后它带着开始时的 epoch 回来。
+    setEpisodePlayCache("s", "l", "ep", resolved("https://cdn/old.m3u8"), now + 1, epoch);
+    expect(getEpisodePlayCache("s", "l", "ep", now + 2)).toBeNull();
+    // 新一轮解析拿到的 epoch 可以正常写入。
+    const freshEpoch = episodePlayEpoch("s", "l", "ep");
+    setEpisodePlayCache("s", "l", "ep", resolved("https://cdn/new.m3u8"), now + 3, freshEpoch);
+    expect(getEpisodePlayCache("s", "l", "ep", now + 4)?.url).toBe("https://cdn/new.m3u8");
+  });
+
   it("clear 清空全部（单测隔离）", () => {
     const now = 1_000_000;
     setEpisodePlayCache("s", "l", "ep", resolved("https://cdn/a.m3u8"), now);
     clearEpisodePlayCache();
     expect(getEpisodePlayCache("s", "l", "ep", now)).toBeNull();
+    expect(episodePlayEpoch("s", "l", "ep")).toBe(0);
   });
 });

@@ -196,6 +196,9 @@ export function usePlaybackController(
   const [browse, setBrowse] = useState<PanelBrowse | null>(null);
   const [phase, setPhase] = useState<PlaybackPhase>("idle");
   const [nextLineBusy, setNextLineBusy] = useState(false);
+  // 同步忙碌判等：同一 tick 双击「换下一条线路」时渲染态 nextLineBusy 还是
+  // false，会连发两个意图，第一个立刻变成需要在锁里等待的过期切换。
+  const nextLineBusyRef = useRef(false);
 
   const switchToken = useRef<SwitchToken>(createSwitchToken());
   const commitGate = useRef<CommitGate>(createCommitGate(switchToken.current));
@@ -219,6 +222,21 @@ export function usePlaybackController(
   // 之后的原地换集 / 换源在 commit 回调里覆盖为最新值。
   const playingEpisodeRef = useRef({ siteKey, playFrom, url: playUrl });
   // 手动换线/换源/换集都不再经过「自愈总线」：没有自动切换，也没有探活闸门。
+
+  /**
+   * 组件存活标记：异步解析不接 signal（底层 IPC 无法中止），卸载后仍会回来。
+   * 所有会写显示态 / 写历史 / 跳路由的出口都必须先过这一关，否则用户已经
+   * 离开播放页，还会被一次迟到的解析拽回来。
+   */
+  const aliveRef = useRef(true);
+  useEffect(
+    () => () => {
+      aliveRef.current = false;
+      switchToken.current.abortCurrent();
+      switchQueueRef.current?.cancelPending();
+    },
+    [],
+  );
 
   const display = displayTarget(state);
   const committed = state.committed;
@@ -449,15 +467,25 @@ export function usePlaybackController(
       identity: { siteKey: string; playFrom: string; url: string },
       target: PlaybackTarget,
       resume: boolean,
-    ) => {
+    ): Promise<boolean> => {
       const d = depsRef.current;
       d.resumeMsRef.current = 0;
+      let committed = false;
       await commitGate.current.commit(gen, async () => {
+        // 进锁校验只覆盖「等锁期间」；锁内 await 了几秒到十几秒，期间完全可能
+        // 有新的抢占或卸载。落地前必须再校验一次，否则旧结果会覆盖新意图。
+        if (!switchToken.current.isCurrent(gen) || !aliveRef.current) {
+          return;
+        }
         const engine = d.engineRef.current;
         if (!engine) {
           throw new Error("播放内核未就绪");
         }
         await engine.switchSource(play.proxyUrl, resume);
+        if (!switchToken.current.isCurrent(gen) || !aliveRef.current) {
+          return;
+        }
+        committed = true;
         switchedUrlRef.current = play.proxyUrl;
         playingEpisodeRef.current = identity;
         dispatch({ type: "commit", target });
@@ -466,6 +494,7 @@ export function usePlaybackController(
         // 载荷与 fallback 共用 playTargetFromSwitch，字段不会各写一遍而漏项。
         replacePlayTarget(playTargetFromSwitch(target, identity.url, identity.playFrom));
       });
+      return committed;
     },
     [],
   );
@@ -500,6 +529,9 @@ export function usePlaybackController(
       captureResumeIntent();
       // 立刻停旧流：拿到新地址前播放器不出声；用户仍可继续点（队列合并、只认最新）。
       haltCurrentPlayback();
+      // 原生 loading 在点击帧亮起：PlayerPage 的 effect 驱动要等下一拍，
+      // 慢源解析的那几秒正是用户判断「点没点上」的窗口。
+      depsRef.current.engineRef.current?.setLoading(true);
       const next: PlaybackTarget = { ...current, lineIndex: targetLine, episodeIndex: index };
       markPhase("preparing");
       dispatch({ type: "intent", target: next });
@@ -551,16 +583,26 @@ export function usePlaybackController(
           episode.url,
           previousKind,
         );
-        await applySwitch(
+        const committed = await applySwitch(
           gen,
           play,
           { siteKey: current.siteKey, playFrom: line.name, url: episode.url },
           target,
           wasPlayingBefore,
         );
-        d.setSwitchTip(!wasPlayingBefore ? `已切到「${episode.name}」，点播放继续` : "");
+        // 被抢占的旧切换根本没落地：不能替当前意图写「已切到…」，更不能
+        // 动缓存——那会清掉新切换刚写好的同一集地址。
+        if (
+          committed &&
+          switchToken.current.isCurrent(gen) &&
+          aliveRef.current
+        ) {
+          d.setSwitchTip(!wasPlayingBefore ? `已切到「${episode.name}」，点播放继续` : "");
+        }
       } catch (err) {
-        invalidateEpisodePlayCache(current.siteKey, line.name, episode.url);
+        if (switchToken.current.isCurrent(gen) && aliveRef.current) {
+          invalidateEpisodePlayCache(current.siteKey, line.name, episode.url);
+        }
         log.warn("in-place episode switch failed", { message: errorMessage(err) });
         if (switchToken.current.isCurrent(gen)) {
           fallback();
@@ -585,12 +627,29 @@ export function usePlaybackController(
       captureResumeIntent();
       // 换源同换集：立刻停旧流，拿到新地址前不切画面。
       haltCurrentPlayback();
+      d.engineRef.current?.setLoading(true);
       // 换源是最终意图：清掉换集乐观态与排队意图，显示收敛到即将落地的目标。
       dispatch({ type: "cancel" });
       switchQueueRef.current?.cancelPending();
       d.setShowSources(false);
       markPhase("preparing");
       d.setSwitchTip(`正在切换到「${option.siteName}」…`);
+
+      /**
+       * 这一轮换源的**唯一收口**。成功、失败、没匹配到、冷路径跳转都必须
+       * 经过 `canWrite()`：上一版失败分支与冷路径没有守卫，用户改点别的集
+       * 之后，旧源的失败 toast 会弹出来、转圈被清掉，甚至把路由拽回旧源。
+       */
+      const canWrite = () => switchToken.current.isCurrent(gen) && aliveRef.current;
+      const fail = (message: string) => {
+        if (!canWrite()) {
+          return;
+        }
+        manualHoldRef.current.release();
+        d.setSwitchTip("");
+        markPhase("idle");
+        notify.error(message);
+      };
 
       let nextLines: PlayLine[] = [];
       let nextVod: VodInfo | null = null;
@@ -606,22 +665,15 @@ export function usePlaybackController(
           index: current.episodeIndex,
         });
       } catch (err) {
-        // 手动意图已失败收口：立刻释放持有，让自愈不必等满 60s。
-        manualHoldRef.current.release();
-        d.setSwitchTip("");
-        markPhase("idle");
-        notify.error(`换源失败：${errorMessage(err)}`);
+        fail(`换源失败：${errorMessage(err)}`);
         return;
       }
       const match = matched;
       if (!match) {
-        manualHoldRef.current.release();
-        d.setSwitchTip("");
-        markPhase("idle");
-        notify.error("该源没有可播放剧集，请换一个片源");
+        fail("该源没有可播放剧集，请换一个片源");
         return;
       }
-      if (!switchToken.current.isCurrent(gen)) {
+      if (!canWrite()) {
         return;
       }
 
@@ -661,7 +713,9 @@ export function usePlaybackController(
       };
 
       if (!d.resolved) {
-        fallback();
+        if (canWrite()) {
+          fallback();
+        }
         return;
       }
       const previousKind = d.resolved.kind;
@@ -672,18 +726,23 @@ export function usePlaybackController(
           match.episode.url,
           previousKind,
         );
-        await applySwitch(
+        const committed = await applySwitch(
           gen,
           play,
           { siteKey: option.siteKey, playFrom: match.line.name, url: match.episode.url },
           nextTarget,
           resumeIntentRef.current,
         );
-        d.setSwitchTip("");
+        if (committed && canWrite()) {
+          d.setSwitchTip("");
+        }
       } catch (err) {
-        invalidateEpisodePlayCache(option.siteKey, match.line.name, match.episode.url);
+        if (canWrite()) {
+          invalidateEpisodePlayCache(option.siteKey, match.line.name, match.episode.url);
+        }
         log.warn("in-place source switch failed", { message: errorMessage(err) });
-        if (switchToken.current.isCurrent(gen)) {
+        // 整页跳转本身也是落地副作用：卸载 / 新意图都不许再导航。
+        if (canWrite()) {
           fallback();
         }
       }
@@ -710,7 +769,7 @@ export function usePlaybackController(
 
   /** 面板「换下一条线路」：乐观切换——直接切到同序集，不做可用性预检。 */
   const nextLine = useCallback(() => {
-    if (nextLineBusy) {
+    if (nextLineBusyRef.current) {
       return;
     }
     const c = committedRef.current;
@@ -726,13 +785,15 @@ export function usePlaybackController(
       return;
     }
     const index = Math.min(Math.max(c.episodeIndex, 0), episodes.length - 1);
+    nextLineBusyRef.current = true;
     setNextLineBusy(true);
     selectEpisode(targetLine, index, "正在切换线路…");
-  }, [nextLineBusy, selectEpisode]);
+  }, [selectEpisode]);
 
   // 乐观切换的忙碌态由 phase 收口：selectEpisode 立刻进 preparing，落地或失败后回 idle。
   useEffect(() => {
     if (phase === "idle") {
+      nextLineBusyRef.current = false;
       setNextLineBusy(false);
     }
   }, [phase]);

@@ -18,7 +18,11 @@
 import { api } from "../../lib/invoke";
 import { log } from "../../lib/logger";
 import { resolveEpisodeTarget } from "../../lib/episodeResolve";
-import { getEpisodePlayCache, setEpisodePlayCache } from "../../lib/episodePlayCache";
+import {
+  episodePlayEpoch,
+  getEpisodePlayCache,
+  setEpisodePlayCache,
+} from "../../lib/episodePlayCache";
 import type { PlayResolved } from "../../types/luma";
 
 /**
@@ -31,6 +35,9 @@ export async function resolveEpisodePlay(
   episodeUrl: string,
   expectedKind: string,
 ): Promise<PlayResolved> {
+  // 记下开始时的作废代次：解析在途若被刷新 / 判死 invalidate，写回时会被
+  // 缓存层拒绝，旧地址不会复活。
+  const epoch = episodePlayEpoch(siteKey, playFrom, episodeUrl);
   const cached = getEpisodePlayCache(siteKey, playFrom, episodeUrl);
   if (cached && cached.kind === expectedKind && cached.kind !== "page") {
     return cached;
@@ -55,7 +62,7 @@ export async function resolveEpisodePlay(
   if (play.kind !== expectedKind || play.kind === "page") {
     throw new Error(`播放类型变化：${expectedKind} → ${play.kind}`);
   }
-  setEpisodePlayCache(siteKey, playFrom, episodeUrl, play);
+  setEpisodePlayCache(siteKey, playFrom, episodeUrl, play, Date.now(), epoch);
   return play;
 }
 

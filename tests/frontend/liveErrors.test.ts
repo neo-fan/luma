@@ -149,11 +149,12 @@ describe("classifyLiveFailure 原因判定", () => {
 describe("LivePage 接入分类文案", () => {
   const page = read("src/pages/LivePage.tsx");
 
-  it("用 classifyLiveFailure / liveFailureMessage 生成提示", () => {
+  it("用 classifyLiveFailure 生成提示；停用的判死阶段不再混进页面", () => {
     expect(page).toContain("classifyLiveFailure");
-    expect(page).toContain("liveFailureMessage");
-    expect(page).toContain('stage: "exhausted"');
-    expect(page).toContain('stage: "single-line"');
+    // 自动换线整套删除后，liveFailureMessage 与 single-line 阶段不再有调用点。
+    expect(page).not.toContain("liveFailureMessage");
+    expect(page).not.toContain('stage: "single-line"');
+    expect(page).toContain('stage: "play"');
     expect(page).toContain("hint={");
   });
 
@@ -190,21 +191,28 @@ describe("LivePage 接入分类文案", () => {
   });
 });
 
-describe("换线尝试预算：只允许自动换线路，绝不自动换台/换源", () => {
+describe("自动换线残留已清除", () => {
   const page = read("src/pages/LivePage.tsx");
 
-  it("预算闸在 switchOrFailover 里、线路数多于预算才生效", () => {
-    expect(page).toContain("LIVE_LINE_ATTEMPTS");
-    expect(page).toContain(
-      "total > LIVE_LINE_ATTEMPTS && tried.size >= LIVE_LINE_ATTEMPTS",
-    );
-    expect(page).toContain('reason: "probe-limit"');
-    expect(page).toContain('stage: "probe-limit"');
+  it("停用的预算闸 / 判死计时器 / recovering 不再留在页面里", () => {
+    // 这些状态只有赋值、没有调用点，却让每次换台要在 5 个 effect 里各清一遍。
+    for (const dead of [
+      "LIVE_LINE_ATTEMPTS",
+      "switchOrFailoverRef",
+      "verdictTimer",
+      "triedRef",
+      "recovering",
+      "fatalError",
+    ]) {
+      expect(page).not.toContain(dead);
+    }
+    // 换线只剩手动这一个出口。
+    expect(page).toContain("selectNextLine");
+    expect(page).toContain("这个频道只有一条线路");
   });
 
-  it("手动刷新重新起一轮：换线预算一起归零", () => {
-    // 没有这句，刷新后预算用完的频道一条线路都不敢再试。
-    expect(page).toContain("换线尝试预算必须一起归零");
+  it("手动刷新只撤旧结论，不留任何预算状态", () => {
+    expect(page).toContain("display.clearError(display.attemptKey())");
   });
 
   it("probe-limit 结论如实说「已停止」，不冒充「所有线路都试过」，动作留给用户", () => {

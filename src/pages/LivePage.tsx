@@ -1,5 +1,13 @@
 import { Tv } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import Empty from "../components/Empty";
 import Spinner from "../components/Spinner";
 import AppSelect from "../components/AppSelect";
@@ -10,6 +18,7 @@ import LiveChannelRail from "../components/player/LiveChannelRail";
 import LiveEpgPanel from "../components/LiveEpgPanel";
 import { useLiveCatalog } from "../hooks/useLiveCatalog";
 import { usePlayResolution } from "../hooks/usePlayResolution";
+import { useLiveDisplay } from "../hooks/useLiveDisplay";
 import { usePlaybackIndicator } from "../hooks/usePlaybackIndicator";
 import { usePlayerEngine, BUILTIN_KINDS } from "../hooks/usePlayerEngine";
 import { useAppStore } from "../stores/appStore";
@@ -18,27 +27,15 @@ import { getLiveLine, setLiveLine } from "../lib/liveMemory";
 import { readLiveChannel, rememberLiveChannel } from "../lib/liveChannels";
 import { getEpgUrl } from "../lib/epgSettings";
 import { notify } from "../lib/notify";
-import { noticeTtl } from "../lib/notice";
 import { log } from "../lib/logger";
 import { startTrace } from "../lib/switchTrace";
 import type { SwitchTrace } from "../lib/switchTrace";
-import { classifyLiveFailure, liveFailureMessage } from "../lib/playErrors";
-import { mediaAdvanced } from "../lib/mediaAlive";
-import type {
-  LiveFailureInfo,
-  LiveFailureStage,
-} from "../lib/playErrors";
+import { classifyLiveFailure } from "../lib/playErrors";
 import { resolutionBadge, resolutionDetail } from "../lib/resolution";
 import type { VideoMeta } from "../lib/resolution";
 import { api } from "../lib/invoke";
 import type { LiveChannel, LiveSource } from "../types/luma";
 import { usePlayerRevive } from "../hooks/usePlayerRevive";
-
-/**
- * 一轮内每频道最多自动换几条线路（见 `switchOrFailover` 的预算闸）。
- * 线路数 ≤ 该值的频道仍会自然试完全部，结论是「所有线路都试过」。
- */
-const LIVE_LINE_ATTEMPTS = 5;
 
 interface LivePageProps {
   lives: LiveSource[];
@@ -71,24 +68,14 @@ export default function LivePage({
   /** 当前频道 + 线路。只记名字：源每次重拉，地址都可能换。 */
   const [pick, setPick] = useState<{ name: string; line: number } | null>(null);
 
-  const [videoError, setVideoError] = useState("");
   /**
-   * `videoError` 的来源阶段：内核报错（play）还是「单线路等 4s 仍没出画」的
-   * 结论（single-line）。阶段决定文案该引导「换线路」还是「换频道」。
+   * 直播显示态只有三类，且都跟随**一次播放尝试**：内核报错、慢提示、切换提示。
+   * 统一由 `useLiveDisplay` 按尝试 key 归属——任何迟到的旧尝试写入都被丢弃。
+   * 此前这里散着 7 份 state（含整套停用的自动换线），换台要在 5 个 effect 里
+   * 各清一遍，漏一处就是「上一台的结论挂在新台画面上」。
    */
-  const [videoStage, setVideoStage] = useState<LiveFailureStage>("play");
-  /** 最近一次内核报错原文：4s 判死时 timer 回调读 state 会拿到旧值，用 ref 承接。 */
-  const lastErrorRef = useRef("");
-  lastErrorRef.current = videoError;
-  /**
-   * 结论性错误（这个频道的所有线路都试过了）：常驻到用户换台。
-   * 它本身就是「该你操作了」的指令，8s 后自己消失等于把唯一的出口藏起来。
-   */
-  const [fatalError, setFatalError] = useState<LiveFailureInfo | null>(null);
-  const [slowNotice, setSlowNotice] = useState("");
-  const [switchTip, setSwitchTip] = useState("");
-  /** 自动换线路进行中：这段时间不铺红色错误条（有希望自愈）。 */
-  const [recovering, setRecovering] = useState(false);
+  const display = useLiveDisplay();
+  const { error: videoError, slow: slowNotice, tip: switchTip } = display;
 
   const { flat, sourceKey, source } = catalog;
 
@@ -260,30 +247,36 @@ export default function LivePage({
   channelNameRef.current = channel?.name ?? "";
 
   /**
-   * 内核 / 解析钩子只会 set 字符串；这里顺手把阶段打回 `play`，避免上一轮
-   * 「单线路判死」的阶段泄漏到新的错误上（那样会把只换线路就能解决的错误
-   * 说成「只能换频道」）。
+   * 内核 / 解析钩子写错误的唯一入口。两道归属闸：
+   * 1. 换源过程中没有频道，旧内核的报错不属于这一轮；
+   * 2. 换台/换线在途，报错来自即将被替换的旧实例。
+   *
+   * `streamSwitchingRef` 不再只在 render 期赋值——`selectLine` 点击时同步置位
+   * （见下），所以这两道闸在点击那一帧就生效，不会漏进旧台的报错。
    */
-  const setEngineVideoError = useCallback<typeof setVideoError>((value) => {
-    // 换源过程中没有频道，旧内核（上一条频道/上一个源）的报错不属于这一轮：
-    // 直接丢掉，避免「正在读取频道…」旁边挂着上一条「播放失败」。
-    if (value && !channel) {
-      return;
-    }
-    // 换台/换线在途：报错来自即将被替换掉的旧实例，说的是上一个台。
-    if (value && streamSwitchingRef.current) {
-      return;
-    }
-    if (typeof value === "string" && value) {
-      // 埋点：内核/解码层面的失败（不一定是当前换线那一轮，但一定影响用户）。
-      switchTraceRef.current?.end("fail", {
-        reason: value.slice(0, 120),
-        stage: "engine",
-      });
-    }
-    setVideoStage("play");
-    setVideoError(value);
-  }, [channel]);
+  const setEngineVideoError = useCallback<Dispatch<SetStateAction<string>>>(
+    (action) => {
+      const value = typeof action === "function" ? action(display.error) : action;
+      if (value && !channel) {
+        return;
+      }
+      if (value && streamSwitchingRef.current) {
+        return;
+      }
+      if (value) {
+        switchTraceRef.current?.end("fail", {
+          reason: value.slice(0, 120),
+          stage: "engine",
+        });
+      }
+      if (value) {
+        display.fail(value, display.attemptKey());
+      } else {
+        display.clearError(display.attemptKey());
+      }
+    },
+    [channel, display],
+  );
 
   const {
     resolved,
@@ -291,9 +284,11 @@ export default function LivePage({
     stage,
     reloading,
     switching: streamSwitching,
-    resolveError,
+    resolveError: rawResolveError,
+    errorPlayUrl,
     resolveRetryable,
     reload,
+    beginSwitch,
   } = usePlayResolution({
     siteKey: "live",
     playUrl,
@@ -303,22 +298,22 @@ export default function LivePage({
     liveReferer: channel?.referer,
     liveCookie: channel?.cookie,
     vodId: channel?.name ?? "",
-    setSwitchTip,
+    setSwitchTip: display.setTip,
     setVideoError: setEngineVideoError,
     // 换台/换线不再销毁播放实例：控制栏与线路 selector 是直播唯一的换线出口，
     // 一旦随实例消失，用户就被锁在「正在连接播放地址…」的黑面板里（实测）。
     keepInstanceWhileSwitching: true,
   });
+  // 解析错误只对产生它的那条地址有效：换台 / 换线点击后，旧台的错误不能
+  // 在下一帧闪出来。hook 里已有 errorPlayUrl，两个页面此前都没消费。
+  const resolveError = errorPlayUrl && errorPlayUrl !== playUrl ? "" : rawResolveError;
 
   const reloadRef = useRef<(() => void) | null>(null);
   reloadRef.current = () => {
-    setVideoError("");
-    setVideoStage("play");
-    setFatalError(null);
-    setSwitchTip("");
-    // 用户点刷新 = 重新开始一轮：换线尝试预算必须一起归零，
-    // 否则预算用完过的频道刷新后一条都不敢试。
-    triedRef.current.clear();
+    // 刷新是同一频道的新一轮尝试：沿用同一 key，只撤掉旧结论，
+    // 让这一帧立刻从「播放失败」切到「正在重新获取播放地址…」。
+    display.clearError(display.attemptKey());
+    display.note("");
     reload();
   };
 
@@ -331,46 +326,24 @@ export default function LivePage({
     revive: () => reloadRef.current?.(),
   });
 
-  /** 本频道这一轮已经试过的线路：避免「A→B→A」来回切。 */
-  const triedRef = useRef<Set<number>>(new Set());
-  /** 单线路「判死」的延迟结论计时器：期间出画就撤回，见 `switchOrFailover`。 */
-  const verdictTimer = useRef<number | null>(null);
-  /** 自动换线的落点计算要读最新状态，用 ref 承接（内核只拿一个函数）。 */
-  const switchOrFailoverRef = useRef<() => Promise<void>>(async () => {});
+  // 解析链的在途镜像：effect 负责收口，`selectLine` 在点击帧同步置位
+  // （旧实现只在 render 期赋值，点击那一帧内核错误还能漏进来）。
   streamSwitchingRef.current = streamSwitching;
 
-  const clearVerdict = useCallback(() => {
-    if (verdictTimer.current !== null) {
-      window.clearTimeout(verdictTimer.current);
-      verdictTimer.current = null;
-    }
-  }, []);
-
   /**
-   * 换源 = 一次全新的播放尝试：上一源的错误、提示、换线记账全部作废。
-   *
-   * 这段必须放在 `clearVerdict` / `triedRef` 之后定义（它们是 const），
-   * 但逻辑上就是「sourceKey 变了」。漏掉它会先看到上一条「播放失败」，
-   * 而画面中央还是新源的「没有可播放的频道」——两个不同源的结论同屏。
+   * 换源 = 一次全新的播放尝试：作废旧尝试的全部显示态并重新落点。
+   * 一次 `clearAll` 取代过去的八行手工清理，也不会漏掉新增的显示态。
    */
   useEffect(() => {
     if (lastSourceRef.current === sourceKey) {
       return;
     }
     lastSourceRef.current = sourceKey;
-    clearVerdict();
-    triedRef.current.clear();
+    display.clearAll();
     setPick(null);
-    setVideoError("");
-    lastErrorRef.current = "";
-    setVideoStage("play");
-    setFatalError(null);
-    setSlowNotice("");
-    setSwitchTip("");
-    setRecovering(false);
     failoverStarted.current = false;
     lineSwitchStarted.current = false;
-  }, [sourceKey, clearVerdict]);
+  }, [sourceKey, display.clearAll]);
 
   const selectLine = useCallback(
     (name: string, next: number, total: number) => {
@@ -389,13 +362,16 @@ export default function LivePage({
       });
       setLiveLine(sourceKey, name, idx);
       rememberLiveChannel(sourceKey, { name, line: idx });
-      setVideoError("");
-      setVideoStage("play");
-      setFatalError(null);
-      setSwitchTip("");
+      // 点击帧同步换掉整份显示态：旧台的结论立刻消失，新尝试的提示立刻上屏。
+      // 同步置位在途标记，旧内核这一帧之后的所有报错都被归属闸挡掉。
+      streamSwitchingRef.current = true;
+      display.begin(`${sourceKey}|${name}|${idx}`, `正在切换到「${name}」…`);
+      engineRef.current?.notice(`正在切换到「${name}」…`);
+      beginSwitch();
+      engineRef.current?.setLoading(true);
       setPick({ name, line: idx });
     },
-    [sourceKey],
+    [sourceKey, beginSwitch, display],
   );
 
   /**
@@ -416,124 +392,21 @@ export default function LivePage({
     selectLine(channel.name, (lineIdx + 1) % total, total);
   }, [channel, lineIdx, selectLine]);
 
-  /**
-   * 历史自动换线实现（已停用）：保留给判死结论与日志使用，但不再有任何自动
-   * 调用点——自动换线会让用户刚选的线路被覆盖，产品上只保留手动按钮。
-   */
-  switchOrFailoverRef.current = async () => {
-    if (!channel) {
-      return;
-    }
-    // 用户刚点了别的台/线路，新地址正在后台解析：旧流的判死结论作废，
-    // 不能顺手把线路再往前推一格（那会把用户的选择覆盖掉）。
-    if (streamSwitchingRef.current) {
-      return;
-    }
-    const total = channel.lines.length;
-    const tried = triedRef.current;
-    tried.add(lineIdx);
-    if (total <= 1) {
-      // 只有一条线路时没有可换的目标，但**一次 error 不构成结论**：直播分片
-      // 瞬时 5xx、hls 抖动都会先抛 error 再自愈——用户实测过「画面已经在放
-      // 1080P，顶上却挂着『该频道暂时无法播放』」。等 4s，期间恢复就撤回。
-      // 判死前的快照：音频先出、视频轨还在解码时 `currentTime` 会在窗口内
-      // 前进——这同样是「线路是通的」的证据，不能只盯画面和缓冲等级。
-      const startTime = videoRef.current?.currentTime ?? 0;
-      clearVerdict();
-      verdictTimer.current = window.setTimeout(() => {
-        verdictTimer.current = null;
-        const video = videoRef.current;
-        // readyState>=2 = 已有当前帧数据（哪怕用户暂停着）；时钟在窗口内
-        // 前进 = 确实在放（可能只是音频）。任一成立都说明线路是通的。
-        if (
-          video &&
-          (video.readyState >= 2 || mediaAdvanced(video, startTime))
-        ) {
-          return;
-        }
-        // 单线路判死：把内核给的最后一句原文带进归类，能看出原因的按原因
-        // 引导（解码 / 超时 / 网络），看不出原因才用「换频道」的结论文案。
-        const lastError = lastErrorRef.current;
-        switchTraceRef.current?.end("fail", {
-          reason: lastError.slice(0, 120) || "single-line",
-          stage: "single-line",
-        });
-        setVideoStage("single-line");
-        setVideoError(
-          lastError || liveFailureMessage({ stage: "single-line" }),
-        );
-      }, 4_000);
-      return;
-    }
-    // 换线尝试预算：死线路一条要 25~80s 才判死（hlsBudget 对慢源刻意宽容），
-    // 22 条的频道马拉松下去用户只能干等十分钟的转圈。一轮最多试
-    // `LIVE_LINE_ATTEMPTS` 条，用完就停下给出诚实结论——**自动只换线路，
-    // 从不自动换台/换源**，换台是用户的动作。线路本就少于预算的频道不走
-    // 这条：循环自然穷尽，文案保持「全部线路都试过」。
-    if (total > LIVE_LINE_ATTEMPTS && tried.size >= LIVE_LINE_ATTEMPTS) {
-      setRecovering(false);
-      switchTraceRef.current?.end("fail", {
-        reason: "probe-limit",
-        total,
-        tried: tried.size,
-      });
-      log.info("live probe budget exhausted", {
-        channel: channel.name,
-        tried: tried.size,
-        total,
-      });
-      setFatalError(classifyLiveFailure({ stage: "probe-limit" }));
-      setVideoError("");
-      return;
-    }
-    for (let step = 1; step < total; step += 1) {
-      const idx = (lineIdx + step) % total;
-      if (tried.has(idx)) {
-        continue;
-      }
-      setRecovering(true);
-      // 自动换线是「后台已经帮你做了」的事件，不是页面状态：走全局 toast，
-      // 不占顶部横幅（那条位置留给需要用户处置的错误）。
-      log.info("live failover", {
-        channel: channel.name,
-        from: lineIdx,
-        to: idx,
-        total,
-        tried: tried.size,
-      });
-      selectLine(channel.name, idx, total);
-      notify.warn(
-        `线路 ${lineIdx + 1} 无法播放，已自动切到线路 ${idx + 1}/${total}`,
-      );
-      return;
-    }
-    setRecovering(false);
-    switchTraceRef.current?.end("fail", { reason: "exhausted", total });
-    setFatalError(classifyLiveFailure({ stage: "exhausted" }));
-    setVideoError("");
-  };
-
-  /* 换频道：重置「试过的线路」与内核闸门；同一频道换线路只重置闸门。 */
+  /* 换频道：内核闸门复位；显示态由 selectLine 在点击帧统一切换。 */
   useEffect(() => {
-    triedRef.current.clear();
     failoverStarted.current = false;
     lineSwitchStarted.current = false;
-    clearVerdict();
-    setRecovering(false);
-  }, [channel?.name, clearVerdict]);
+  }, [channel?.name]);
+
 
   useEffect(() => {
     failoverStarted.current = false;
     lineSwitchStarted.current = false;
-    clearVerdict();
     setVideoMeta({ width: 0, height: 0 });
-    setVideoStage("play");
     // 等待秒数属于上一条流：换台 / 换线后必须归零，否则会出现
     // 「已等待 906s」这种跨切换残留（2026-11-15 用户截图）。
-    setSlowNotice("");
-  }, [lineIdx, playUrl, clearVerdict]);
-
-  useEffect(() => clearVerdict, [clearVerdict]);
+    display.slowNote("");
+  }, [lineIdx, playUrl, display.slowNote]);
 
   /**
    * 出画即撤回错误：`videoWidth > 0` 说明已经有画面，此时「无法播放」这类
@@ -546,22 +419,10 @@ export default function LivePage({
         w: videoMeta.width,
         h: videoMeta.height,
       });
-      clearVerdict();
-      setVideoError("");
-      setVideoStage("play");
-      setFatalError(null);
-      setSlowNotice("");
+      display.clearError(display.attemptKey());
+      display.slowNote("");
     }
-  }, [videoMeta.width, videoMeta.height, clearVerdict]);
-
-  /** 「解析来自某解析器」这类附带说明是告知，按统一时长表走。 */
-  useEffect(() => {
-    if (!switchTip) {
-      return;
-    }
-    const timer = window.setTimeout(() => setSwitchTip(""), noticeTtl("info"));
-    return () => window.clearTimeout(timer);
-  }, [switchTip]);
+  }, [videoMeta.width, videoMeta.height, display.clearError, display.slowNote, display.attemptKey]);
 
   const engine = usePlayerEngine({
     containerRef,
@@ -579,7 +440,7 @@ export default function LivePage({
     vodId: channel?.name ?? "",
     onVideoMeta: setVideoMeta,
     onPlayerRoot: setPlayerRoot,
-    onSlowNotice: (text) => setSlowNotice(text ?? ""),
+    onSlowNotice: (text) => display.slowNote(text ?? ""),
     setVideoError: setEngineVideoError,
   });
 
@@ -622,26 +483,6 @@ export default function LivePage({
     engine.notice(text);
   }, [engine, switchTip, slowNotice]);
 
-  /**
-   * 换线下滑：**不再自动触发**。解析失败只把错误交给用户，换线由控制栏按钮
-   * 发起（`switchOrFailoverRef` 现在是纯手动动作，见 PlayerStage.onNextLine）。
-   */
-
-  // 新线路出结果就撤掉「自动换线中」的抑制；12s 兜底防止状态卡住。
-  useEffect(() => {
-    if (resolved) {
-      setRecovering(false);
-    }
-  }, [resolved]);
-
-  useEffect(() => {
-    if (!recovering) {
-      return;
-    }
-    const timer = window.setTimeout(() => setRecovering(false), 12_000);
-    return () => window.clearTimeout(timer);
-  }, [recovering, playUrl]);
-
   /* ---------- 交互 ---------- */
 
   const playChannel = useCallback(
@@ -658,9 +499,8 @@ export default function LivePage({
         reloadRef.current?.();
         return;
       }
-      setVideoError("");
-      setVideoStage("play");
-      setSwitchTip("");
+      // selectLine 会一次性 begin 新的播放尝试并清掉旧结论；
+      // 这里不再逐项清四份 state（漏一处就是旧台的结论挂在新台上）。
       selectLine(next.name, idx, next.lines.length);
     },
     [pick, selectLine, sourceKey, pauseVodMedia],
@@ -702,19 +542,22 @@ export default function LivePage({
   const playable = resolved !== null && BUILTIN_KINDS.includes(resolved.kind);
 
   /**
-   * 播放内核失败 / 单线路判死的统一归类。主文案与归因都只从
-   * `classifyLiveFailure` 出，原始报错降级到 ErrorBar 的「技术详情」，
-   * 界面不再把 `HLS 播放失败：manifestParsingError` 这类内部名当正文。
+   * 播放内核失败的统一归类。主文案与归因都只从 `classifyLiveFailure` 出，
+   * 原始报错降级到 ErrorBar 的「技术详情」。
    *
-   * 正在解析 / 重新获取地址时不出这条：那一刻画面中央写的是「正在连接播放
-   * 地址… 已等待 Ns」，顶上再挂一条上一轮的「播放失败」就是两个互相否决的
-   * 结论同屏（2026-11-27 用户截图）。新一轮开始就意味着旧结论过期。
+   * 自动换线早已停用，那个「单线路等 4s 判死」的阶段也随之删除：它只存在于
+   * 一段从未被调用的自动换线函数里，既不会生效，又让每次换台都要清理一份
+   * 永远为 play 的阶段状态。
+   *
+   * 在途时不出结论：那一刻画面中央写的是「正在连接播放地址… 已等待 Ns」，
+   * 顶上再挂一条上一轮的「播放失败」就是两个互相否决的结论同屏。换线走
+   * keepInstance 分支时 resolving 已 false、但旧实例还在画面上，所以
+   * `streamSwitching` 也必须算在途。
    */
-  const attemptInFlight = resolving || reloading;
-  const videoFailure =
-    !attemptInFlight && (videoError || videoStage === "single-line")
-      ? classifyLiveFailure({ message: videoError, stage: videoStage })
-      : null;
+  const attemptInFlight = resolving || reloading || streamSwitching;
+  const videoFailure = !attemptInFlight && videoError
+    ? classifyLiveFailure({ message: videoError, stage: "play" })
+    : null;
 
   /**
    * 解析失败 / 页面型地址的统一归类。结论落点见下面的
@@ -811,16 +654,15 @@ export default function LivePage({
           />
 
           <div className="live-main">
-            {/* 顶部横幅的三条来源：
+            {/* 顶部横幅只留两条属于本次尝试的结论：
           · videoFailure（timed）＝「此刻这条线路这一下不行」，画面可能已在别的
             线路上播着，8s 带倒计时自动收起（时长见 lib/notice.ts）；
-          · fatalError（sticky）＝「该频道所有线路都试过了」，常驻到换台为止；
           · failureShownInBanner＝解析失败但**旧画面还在播**（换线失败时旧实例
             被刻意保留）：结论不能不说，又不能用卡片盖住活画面。
           其余情况的解析失败由舞台卡片承载，同一句话不会说两遍。
           主文案与归因由 lib/playErrors 的 classifyLiveFailure 统一给出，
           原始报错折叠进「技术详情」。 */}
-            {videoFailure && !recovering && !catalog.loading ? (
+            {videoFailure && !catalog.loading ? (
           <ErrorBar
             message={videoFailure.message}
             hint={videoFailure.hint}
@@ -832,16 +674,13 @@ export default function LivePage({
             lifetime="timed"
           />
         ) : null}
-            {failureShownInBanner && !recovering && !catalog.loading ? (
+            {failureShownInBanner && !catalog.loading ? (
           <ErrorBar
             message={failureShownInBanner.message}
             hint={failureShownInBanner.hint}
             detail={resolveError || undefined}
             lifetime="timed"
           />
-        ) : null}
-            {fatalError && !recovering && !catalog.loading ? (
-          <ErrorBar message={fatalError.message} hint={fatalError.hint} />
         ) : null}
 
             {channel ? (
@@ -851,14 +690,13 @@ export default function LivePage({
                   stage={stage}
                   reloading={reloading}
                   playable={playable}
-                  recovering={recovering}
                   pending={resolved === null}
                   switching={streamSwitching}
                   resolveError={
                     resolveError ? (resolveFailure?.message ?? resolveError) : ""
                   }
                   resolveFailure={
-                    !recovering && !catalog.loading ? failureShownOnStage : null
+                    !catalog.loading ? failureShownOnStage : null
                   }
                   retryable={resolveRetryable}
                   containerRef={containerRef}
