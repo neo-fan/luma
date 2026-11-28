@@ -77,9 +77,11 @@ PlayerPage.resolve_play
 ```
 
 - 反代 `:9978`：scheme 走 `resolve_scheme_link`；源返回的 `127.0.0.1:<port>/proxy?do=...` 本地地址**一律跳过**（该路由未实现，套一层会变 403）。
-- 反代上游超时只看「建连 10s」与「两次读到数据间隔 20s」，**不用整体墙钟截止**：慢 CDN 的 9MB 分片读到 21 秒被掐断会变成半截分片，播放器侧表现为 `fragLoadError` + 永久转圈。
+- 反代上游超时只看「建连 10s」与「两次读到数据间隔」，**不用整体墙钟截止**：慢 CDN 的 9MB 分片读到 21 秒被掐断会变成半截分片，播放器侧表现为 `fragLoadError` + 永久转圈。读空闲预算按目标分两档——清单 20s（与 hls.js 的 `manifestLoadingTimeOut` 对齐，再等也没有收益）、分片 45s（与 `VOD_FRAG_TIMEOUT_MS` 对齐；反代先于播放器放手只会让已下的字节白费并让 hls.js 从零重试，2026-11-28 的 504 卡顿即此形状）。两档由 `is_playlist_path` 在发请求前按 URL 后缀选定，`upstream_read_budgets_track_player_hls_budget` 跨文件核对数字。
 - 内置播放器 **ArtPlayer**；FLV 走 mpegts.js（WebView2 无内置 FLV 解码）；`<video>` 报 `MEDIA_ERR_DECODE/ SRC_NOT_SUPPORTED`（常见于 HEVC）时直接落到换线路 / 换源，不再有外部播放兜底。
 - 自动换源铁律：**「慢 ≠ 死」**——没有明确失败（4xx/5xx、非 `#EXTM3U`、首分片是图片/HTML）不换；超时算 `unknown`，连续 3 次才判死。判死后**只上报，不自动切换**：换线 / 换源由 UI 选择发起（乐观切换，不预检）。
+- 明确失败要快报：同一分片/清单**连续 3 次 4xx/5xx** 即熔断（`stopLoad` + 错误卡「线路连续返回错误（HTTP n）」）。hls.js 自己的分片重试是指数退避（1/2/4/8s ≈15s 才 fatal），再叠 4 档就地重连就是 30s 起步的转圈；阈值取 3 是为了放过「偶发一次 504、下次就好」的源（模拟里该类源可完整播完）。408/429 与字幕/音轨的 4xx 不计入。可复跑：`tools/sim/`（stub 源站 + 真反代 + 真播放器）。
+- 卡顿可见性：再次卡住 ≥1.2s，`playerStallHint` 在 ArtPlayer 转圈下方显示「已等待 Ns · ↓ x KB/s」（速率与 HUD 同源，取反代 `/meter`），恢复 / 暂停 / 判死 / 错误卡在屏即撤；卡顿 ≥6s 记 `stall buffering`，恢复补 `stall recovered`。文案分三档：每秒 <1KB 报「源几乎无数据」（死链上反代仍会搬回几百字节错误页，写 `↓ 87 B/s` 像是还在慢慢下）、卡满 12s 补「建议换线」、其余照实报速率。闸门是「出过画 **或** `currentTime > 0.5`」——续播落到坏分片时浮层不会出现，这条路径上只有这里有字；冷启动首帧前仍走 `onSlowNotice`，两处不叠同义文案。**该提示只做展示，不参与判决**。
 
 ### 5.1 前端切换编排（`src/hooks/playback/`）
 
@@ -132,7 +134,7 @@ src/types/luma.ts  归一化契约 TS 侧
 |---|---|---|---|---|---|
 | L0 身份 | URL + `history.state`（`lib/nav.ts`）、SQLite `playback` | 重建会话的最小集：`siteKey/vodId/playUrl/episodeName/playFrom` | 持久 | 配置切换重建 | 任何地方 |
 | L1 交接 | `lib/handoff.ts` | 上一页已握住的 `VodInfo`（详情跳/播放跳各一槽） | 单跳、2 分钟 | 落地页 effect 按身份清；配置切换 `clearAllHandoffs()` | **落地首帧只能读它** |
-| L2 回访 | `lib/queryClient.ts`（TanStack） | `detail` 10min / `home`·`category`·`live` 5min / `search` 2min | `gcTime` 30min | 配置切换 `resetCacheForScope`；空结果 `dropCached` | 只做兜底，不做跳转依赖 |
+| L2 回访 | `lib/queryClient.ts`（TanStack） | `detail` 10min / `home`·`category`·`live` 5min / `search` 2min | `gcTime` 30min | 配置切换 `resetCacheForScope`；空结果由 `loadCached` 的 `isEmpty` 丢弃（照常返回，不进缓存） | 只做兜底，不做跳转依赖 |
 | L3 派生索引 | `lib/cardIndex.ts`、`lib/sourceCache.ts` | 列表卡片 slim（6h / 3000 条）、换源候选（10min / 8 bundle / 512 预热） | 见左 | 配置切换 `forgetCards` / `clearSourceCache` | 只做「同一实体在别处出现」的兜底 |
 | L4 时效凭据 | `lib/episodePlayCache.ts` | `PlayResolved`（带 token 的直链/反代地址） | 3min / 64 条 | 播放 fatal、手动刷新即作废 | **只有播放器读**，不参与首帧 |
 

@@ -14,7 +14,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { MIN_RECOVERY_SCORE, pickRecoveryCandidate } from "./detailRecovery";
+import { MIN_TITLE_MATCH_SCORE } from "./format";
+import { pickRecoveryCandidate } from "./detailRecovery";
 import { api } from "./invoke";
 import { clearDataCache } from "./queryClient";
 import type { VodInfo } from "../types/luma";
@@ -108,7 +109,7 @@ describe("pickRecoveryCandidate", () => {
   });
 
   it("refuses weak matches so recovery never opens the wrong film", () => {
-    expect(MIN_RECOVERY_SCORE).toBe(2);
+    expect(MIN_TITLE_MATCH_SCORE).toBe(2);
     expect(pickRecoveryCandidate([vod("1", "完全无关")], "走马上任", "9")).toBeNull();
   });
 

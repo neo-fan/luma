@@ -130,19 +130,21 @@
   }
 }
 
-.detail-episode-tools {
+/* 选集筛选行：详情页与播放页选集面板共用同一个组件（`EpisodeFilterBar`），
+   样式因此也只有这一份。 */
+.episode-tools {
   display: flex;
   align-items: center;
   gap: 10px;
   margin: 0 0 14px;
 }
 
-.detail-episode-tools .input {
+.episode-tools .input {
   max-width: 260px;
 }
 
 /* 「上次看到：第N集」比旁边的计数更重要，用正文色而不是 faint。 */
-.detail-episode-tools__seen {
+.episode-tools__seen {
   color: var(--text-soft);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -160,17 +162,6 @@
 
 .player-episodes .chip-row {
   margin-bottom: 14px;
-}
-
-.player-episodes__tools {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 0 0 14px;
-}
-
-.player-episodes__tools .input {
-  max-width: 240px;
 }
 
 .player-episodes__empty {

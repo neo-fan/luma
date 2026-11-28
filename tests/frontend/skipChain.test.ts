@@ -80,13 +80,13 @@ describe("intro countdown is driven by the video, not by state edges", () => {
 
   it("drops the countdown when playback leaves the segment (resume seek)", () => {
     // `playing` 可能在历史续播 seek 之前于第 0 秒触发；若只判断「有 pending 就 return」，
-    // 5 秒后会把用户从续播点拽回片头末尾。倒计时要跟着播放头走。
+    // 到点会把用户从续播点拽回片头末尾。倒计时要跟着播放头走。
     expect(hook).toContain("if (!pendingStillValid(pendingKind, curMs, durMs, introMs, outroMs)) {");
     expect(page).toContain("if (v && intro > 0 && v.currentTime * 1000 < intro) {");
   });
 
   it("rechecks the playhead every tick, not only on media events", () => {
-    // 截图实证：播到一半仍挂着「5 秒后跳过片头」且数字冻结。缓冲期 timeupdate /
+    // 截图实证：播到一半仍挂着「N 秒后跳过片头」且数字冻结。缓冲期 timeupdate /
     // playing 不触发，撤销必须靠 200ms tick 自愈；paused 时 deadline 顺延但窗口判定照跑。
     const timerAt = hook.indexOf("timerRef.current = window.setInterval");
     expect(timerAt).toBeGreaterThan(-1);

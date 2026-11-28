@@ -81,10 +81,23 @@ describe("播放线路的等待期", () => {
 
   it("reports the wait in the section head so the row never moves", () => {
     const detail = read("src/pages/DetailPage.tsx");
-    const head = blockAfter(detail, '<h2 className="section-title">播放线路</h2>', "detail-episode-tools");
+    const head = blockAfter(detail, '<h2 className="section-title">播放线路</h2>', "EpisodeFilterBar");
     // 等待文案与到货文案占同一行 → 替换时版面不动。
     expect(head).toContain("正在获取剧集…");
     expect(head).toContain("条线路 · 当前线路");
+  });
+
+  it("tells a failed detail request apart from a source without play URLs", () => {
+    const detail = read("src/pages/DetailPage.tsx");
+    // 选集区画哪一块必须走共用判定：手写 `lines.length === 0` 会把「详情请求
+    // 失败」说成「该影片没有提供播放地址」，用户以为这个源没这部片。
+    expect(detail).toContain("const episodeView = episodePanelView(");
+    expect(detail).toContain('loading ? "loading" : error ? "error" : "ready"');
+    const branch = blockAfter(detail, "{episodeView !== \"grid\" ? (", "{/* `chip-row--lines`");
+    expect(branch).toContain("剧集信息获取失败");
+    expect(branch).toContain("暂无可播放剧集");
+    // 失败态不再放第二个「重试」：页头刷新与上方错误条已经有同一个动作。
+    expect(branch).not.toContain("onRetry");
   });
 
   it("explains the disabled play button instead of leaving it grey", () => {

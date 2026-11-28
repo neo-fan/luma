@@ -7,6 +7,7 @@ import ErrorBar from "./ErrorBar";
 import Icon from "./Icon";
 import IconButton from "./IconButton";
 import { errorMessage } from "../lib/invoke";
+import { MIN_TITLE_MATCH_SCORE, relativeTime } from "../lib/format";
 import {
   ensureSources,
   getSourceView,
@@ -220,7 +221,7 @@ export default function SourcePicker({
   const favorites = useFavoriteSites();
   // 收藏源排前面：换源时用户多半还想回到自己常用的那几个站。
   const visible = favoriteFirst(
-    onlyMatch ? view.options.filter((item) => item.matchScore >= 2) : view.options,
+    onlyMatch ? view.options.filter((item) => item.matchScore >= MIN_TITLE_MATCH_SCORE) : view.options,
     (item) => item.siteKey,
   );
   const stats = view.stats;
@@ -251,9 +252,7 @@ export default function SourcePicker({
     : searched || view.cached
       ? `${backfilling ? "后台补全中 · " : ""}${originLabel}${statsLine}`
       : "输入片名后检索其它站点";
-  const cacheAge = view.ageMs === undefined ? "" : view.ageMs < 60_000
-    ? "刚刚"
-    : `${Math.floor(view.ageMs / 60_000)} 分钟前`;
+  const cacheAge = relativeTime(view.ageMs);
 
   const busy = loading || backfilling;
 

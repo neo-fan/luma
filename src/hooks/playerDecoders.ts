@@ -108,14 +108,59 @@ interface FlvPlayerLike {
 /**
  * 就地重连的退避表（毫秒）。数组长度即「一次连续故障最多重连几次」。
  *
- * 为什么要有这一步：hls.js 报 fatal 后**已经停止拉流**。对「上游一个字节都不回」
- * 这类失败，看门狗只能得出 `unknown`（证据不足，不判死），画面于是永久停在转圈；
- * 刷新页面能好，说明地址没坏、断的是这一次请求，所以按退避就地重连。
+ * hls.js 报 fatal 后**已经停止拉流**。对「上游一个字节都不回」这类失败，看门狗只能
+ * 得出 `unknown`（证据不足，不判死），画面于是永久停在转圈；刷新页面能好，说明地址
+ * 没坏、断的是这一次请求，所以按退避就地重连。
  *
  * 重连只碰解码器自己：不换地址、不换线路、不动上层状态，所以与「切换只由 UI
  * 发起」不冲突；预算用完才把失败交上去。
  */
 const RETRY_DELAYS_MS = [800, 1_600, 3_200, 6_400] as const;
+
+/**
+ * 明确 HTTP 错误（4xx/5xx）的复查次数：一次就够。
+ *
+ * 状态码是源自己的表态（CDN 边缘坏了、回源被拒），再等 8 秒也不会变成 200；而超时 /
+ * 连接被掐常常下一次就好，那种才值得给满 `RETRY_DELAYS_MS`。
+ */
+const HARD_STATUS_RETRIES = 1;
+
+/**
+ * 连续几次明确 HTTP 错误就停手报错。
+ *
+ * hls.js 自己的分片重试是**指数退避**（1/2/4/8s，约 15s 才报 fatal）；等它走完，
+ * 用户要在转圈里坐 15s 以上（2026-11-28 死链模拟：26s 仍只有转圈）。连续 3 次说明
+ * 源在反复拒绝，立即停手把选择权交回用户。
+ *
+ * 阈值取 3 而不是 1：偶发 504（CDN 边缘抖一下）只出现一次、下次就好——模拟里
+ * 「每片首次 504、第二次成功」的源在阈值 3 下完整播完。
+ */
+const HARD_STATUS_RUN_LIMIT = 3;
+
+/** hls.js 的错误数据里用得到的三个字段；不引它的内部类型，便于单测与降级。 */
+interface HlsErrorView {
+  details?: string;
+  fatal?: boolean;
+  response?: { code?: number };
+}
+
+function httpStatusOf(data: HlsErrorView): number | null {
+  const code = data.response?.code;
+  return typeof code === "number" && code >= 400 ? code : null;
+}
+
+/**
+ * 这个状态码算不算「线路上真出了事」。
+ *
+ * 只认拉媒体的三类失败（清单 / 子清单 / 分片）：字幕、音轨的 4xx 不该判死整条
+ * 线路。408/429 是「等一等」不是「坏了」——超时与限流都会自己好。
+ */
+function countsAsLineFailure(data: HlsErrorView, status: number): boolean {
+  if (status === 408 || status === 429) {
+    return false;
+  }
+  return /^(frag|level|manifest)Load/.test(String(data.details ?? ""));
+}
 
 /**
  * 纯音频线路的确认窗：只等「视频轨会不会随后出现」这个外部信号，
@@ -152,6 +197,10 @@ export function attachHlsDecoder(host: DecoderHost, url: string): void {
    * 应该重新拥有完整预算。
    */
   let retryCount = 0;
+  /** 连续 4xx/5xx 计数；有数据真下来就清零。 */
+  let hardStatusRun = 0;
+  /** 已因连续 HTTP 错误停手：此后不再处理任何 ERROR（错误卡已经在屏上）。 */
+  let gaveUp = false;
   let retryTimer: number | null = null;
   const cancelRetry = () => {
     if (retryTimer !== null) {
@@ -190,10 +239,16 @@ export function attachHlsDecoder(host: DecoderHost, url: string): void {
     }
   };
   hls.on(Hls.Events.MANIFEST_LOADING, noteAlive);
-  hls.on(Hls.Events.MANIFEST_LOADED, noteAlive);
-  hls.on(Hls.Events.LEVEL_LOADED, noteAlive);
-  hls.on(Hls.Events.FRAG_LOADED, (_event, data) => {
+  /** 清单 / 子清单拿到 = 源这一轮是通的：连续错误计数清零，否则跨清单的偶发错误
+   *  会被累加成「连续」。 */
+  const noteServed = () => {
     noteAlive();
+    hardStatusRun = 0;
+  };
+  hls.on(Hls.Events.MANIFEST_LOADED, noteServed);
+  hls.on(Hls.Events.LEVEL_LOADED, noteServed);
+  hls.on(Hls.Events.FRAG_LOADED, (_event, data) => {
+    noteServed();
     // 有分片真下来了 = 上一轮断流已经结束，重连预算重新给满。
     retryCount = 0;
     cancelRetry();
@@ -305,11 +360,12 @@ export function attachHlsDecoder(host: DecoderHost, url: string): void {
    * 刻意不记生命信号：重连只是「再试一次」，不是「有数据在流动」，记成生命
    * 信号会让反复断流的死线永远逃过看门狗。
    */
-  const retryInPlace = (reloadManifest: boolean): boolean => {
-    if (retryCount >= RETRY_DELAYS_MS.length) {
+  const retryInPlace = (reloadManifest: boolean, maxRetries: number): boolean => {
+    if (retryCount >= maxRetries) {
       return false;
     }
-    const delay = RETRY_DELAYS_MS[retryCount];
+    // 明确失败只复查一次，仍用同一张退避表的首档。
+    const delay = RETRY_DELAYS_MS[Math.min(retryCount, RETRY_DELAYS_MS.length - 1)];
     retryCount += 1;
     cancelRetry();
     host.ui.notice(
@@ -332,46 +388,95 @@ export function attachHlsDecoder(host: DecoderHost, url: string): void {
     }, delay);
     return true;
   };
-  hls.on(Hls.Events.ERROR, (_event, data) => {
-    if (disposed || !data.fatal) {
+  /**
+   * 一条线路的失败出口，也是唯一出口：出过画就只报错（自动跳走会把用户正在看的
+   * 内容切没），没出画才交给状态机判死。撤海报只在这里做一次。
+   */
+  const reportLineFailure = (reason: string, card: string = reason) => {
+    host.ui.dropPoster();
+    if (host.session.hasPlayed()) {
+      // 这一条地址作废掉，但会话与线路都不判死。
+      host.session.invalidateAddress();
+      host.ui.error(card);
       return;
     }
-    // 会话已判死（错误卡已经给出「换线路 / 换源」）：这里再重拉清单没有任何
-    // 意义——实测死链上每 13~16s 重来一轮 `loadSource`，日志刷满 `hls fatal`，
-    // 界面上「速度」一直在动却永远停在 00:00。重试只在「还没判死」时才有价值。
+    host.session.failover("hlsFatal", reason);
+  };
+  /**
+   * 连续 HTTP 错误熔断。返回 true 表示已经接管（停流 + 报错），调用方不要再走
+   * fatal 分支；连续次数没到则返回 false，让 hls.js 照常重试。
+   */
+  const countHardStatus = (data: HlsErrorView): boolean => {
+    if (gaveUp) {
+      return true;
+    }
+    const status = httpStatusOf(data);
+    if (status === null || !countsAsLineFailure(data, status)) {
+      return false;
+    }
+    hardStatusRun += 1;
+    if (hardStatusRun < HARD_STATUS_RUN_LIMIT) {
+      return false;
+    }
+    gaveUp = true;
+    hls.stopLoad();
+    host.log("source http errors", {
+      siteKey: host.identity.siteKey,
+      vodId: host.identity.vodId,
+      status,
+      count: hardStatusRun,
+      details: String(data.details ?? ""),
+    });
+    reportLineFailure(
+      `线路连续返回错误（HTTP ${status}）`,
+      `线路连续返回错误（HTTP ${status}），已停止重试，换一条线路再试`,
+    );
+    return true;
+  };
+
+  hls.on(Hls.Events.ERROR, (_event, data) => {
+    if (disposed) {
+      return;
+    }
+    // 连续明确错误：源已经反复表态，不等 hls 的指数退避走完（那要 15s 才 fatal）。
+    if (countHardStatus(data)) {
+      return;
+    }
+    if (!data.fatal) {
+      return;
+    }
+    // 会话已判死：错误卡已经给出「换线路 / 换源」，再重拉清单只是在死链上每
+    // 13~16s 刷一轮 `hls fatal`，界面上的速度一直在动却永远停在 00:00。
     if (host.session.isFailed()) {
       return;
     }
     // `manifestParsingError` 这类枚举名对用户没有意义：它八成意味着
     // 「源返回的不是 m3u8」（网盘解析接口 200 + JSON），文案要指向换源。
+    const details = String(data.details ?? "");
     const reason = describeHlsError(data.details);
-    const timing = isTimingFailure(data.details);
+    const status = httpStatusOf(data);
+    // 有状态码 = 源在明确拒绝，复查一次就够；超时 / 连接被掐才给满预算。
+    const retries = status === null ? RETRY_DELAYS_MS.length : HARD_STATUS_RETRIES;
     host.log("hls fatal", {
       siteKey: host.identity.siteKey,
       vodId: host.identity.vodId,
-      details: String(data.details ?? ""),
+      details,
       type: String(data.type ?? ""),
+      status,
     });
     // 网络/超时这一族：hls 已经放弃拉流，但地址本身多半没坏——先就地重连，
     // 预算内成功就不用惊动用户，更不会把正在看的线路切走。
     // 内容型致命错误（清单不是 m3u8、编码不支持）重连没有意义，直接上报。
-    if (timing && retryInPlace(String(data.details ?? "").startsWith("manifest"))) {
+    if (isTimingFailure(data.details) && retryInPlace(details.startsWith("manifest"), retries)) {
       return;
     }
-    host.ui.dropPoster();
-    if (host.session.hasPlayed()) {
-      // 已经在播的流突然致命：网络抖一下的概率远高于线路真坏了，
-      // 自动跳走会把用户正在看的内容切没。只提示，由用户决定。
-      // 这一条地址作废掉，但会话与线路都不判死。
-      host.session.invalidateAddress();
-      host.ui.error(
-        `网络波动导致播放中断：${reason}，已重连 ${RETRY_DELAYS_MS.length} 次仍未恢复`,
-      );
-      return;
-    }
-    // hls 自己报致命 = 有明确证据，交给状态机判死；文案、撤海报与交棒
-    // 由内核唯一的交棒实现统一做一次。
-    host.session.failover("hlsFatal", reason);
+    // 有状态码就点名「线路返回错误」并给出唯一有效的下一步；没有才说「网络波动」。
+    reportLineFailure(
+      status === null ? reason : `${reason}（HTTP ${status}）`,
+      status === null
+        ? `网络波动导致播放中断：${reason}，已重连 ${retries} 次仍未恢复`
+        : `线路返回错误（HTTP ${status}）：${reason}，重连 ${retries} 次仍失败，换一条线路再试`,
+    );
   });
 }
 

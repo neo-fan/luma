@@ -30,6 +30,7 @@ import { createPosterHold } from "./playerPosterHold";
 import { attachFlvDecoder, attachHlsDecoder } from "./playerDecoders";
 import type { DecoderHost, DecoderInstance } from "./playerDecoders";
 import { createStallWatchdog } from "./playerStallWatchdog";
+import { createStallHint } from "./playerStallHint";
 import { createThroughputMeter } from "./playerThroughputMeter";
 import type { MeterReading } from "./playerThroughputMeter";
 import { createPrefsWriter } from "./playerPrefsWriter";
@@ -161,11 +162,6 @@ export interface UsePlayerEngineArgs {
   episodeNavRef?: MutableRefObject<EpisodeNavControl | null>;
   /** 是否还有下一集；只驱动控制栏按钮的禁用态，不进播放内核的依赖数组。 */
   canNext?: boolean;
-  /**
-   * 原地换集进行中；只驱动按钮转圈态。同步走下面的独立 effect——
-   * **不能进内核 effect 的依赖**，否则每次换集都会重建播放器实例。
-   */
-  switching?: boolean;
   /** 控制栏「刷新」：重新解析地址并重建实例。ref 转发，避免内核重建。 */
   reloadRef?: MutableRefObject<(() => void) | null>;
   /**
@@ -715,6 +711,17 @@ export function usePlayerEngine({
       },
     };
 
+    /** 错误卡是否在屏上：在屏时卡顿提示立即撤下，不留「卡已给结论、秒数还在涨」。 */
+    let errorShown = false;
+    /**
+     * 写错误条的唯一入口，顺带维护上面的标记。清空也要走这里：换地址成功后
+     * `""` 撤卡，标记必须跟着回落，否则这条流上的提示就再也不出现了。
+     */
+    const showVideoError = (text: string) => {
+      errorShown = text.length > 0;
+      setVideoError(text);
+    };
+
     /**
      * 解码器宿主：把内核闭包（生命信号、角标重算、海报、偏好、判死交棒）交给
      * `playerDecoders`。回调都在异步事件里触发，所以可以引用后面才定义的
@@ -746,7 +753,7 @@ export function usePlayerEngine({
         },
       },
       ui: {
-        error: setVideoError,
+        error: showVideoError,
         // 解码器侧的过程态（例如断流后「正在重连」）走播放器自带 notice：
         // 它两秒后自动消失，不用上层再维护一份「提示什么时候撤」的状态。
         notice: (text: string) => {
@@ -865,6 +872,26 @@ export function usePlayerEngine({
         art.loading.show = show;
       }
     };
+    // 卡顿提示：只负责「等了多久 + 还动不动」，闸门与速率来源都在这里定。
+    // 挂 `.art-video-player` 而不是 stage：全屏的是前者，挂 stage 里全屏看不见。
+    const stallHintEl = document.createElement("div");
+    stallHintEl.className = "player-stall-hint";
+    stallHintEl.setAttribute("aria-live", "polite");
+    art.template.$player.appendChild(stallHintEl);
+    /** 最近一次反代吞吐（字节/秒）；null = 还没采到。 */
+    let rateBps: number | null = null;
+    const stallHint = createStallHint({
+      element: stallHintEl,
+      video,
+      rateBps: () => rateBps,
+      isCurrent: () => videoRef.current === video,
+      // 首帧前交给 onSlowNotice，不重复报「等了多久」；但续播落到坏分片是例外：
+      // 进度已跳到 N 秒、画面却停在那一帧，那条路径上没有别的提示（模拟里 26s
+      // 零文字）。错误卡在屏时一律不显示——判死必然伴随一张卡。
+      isEnabled: () => !errorShown && (sessionHasPlayed() || video.currentTime > 0.5),
+      log: (stage, context) => log.warn(stage, { siteKey, vodId, ...context }),
+    });
+    const stopStallHint = stallHint.start();
     if (siteKey !== "live") {
       skipSettingTooltipRef.current = (text: string) => {
         art.setting?.update({ name: "skip-settings", tooltip: text });
@@ -989,15 +1016,13 @@ export function usePlayerEngine({
       video.playbackRate = wantedRate();
       applyResume();
       // 新地址已经拿到 metadata：上一条线路的失败卡片撤掉（播放器内展示）。
-      setVideoError("");
-      // 片头不再在这里静默瞬移：窗口态由下面的 reportSkipState 上报，交给
-      // PlayerPage 的「5 秒可取消倒计时」统一处理自动跳（见 `useAutoSkipPrompt`）。
+      showVideoError("");
     };
     video.addEventListener("loadedmetadata", onFirstMeta, { once: true });
 
-    // 片头/片尾不再由内核上报窗口态：判断「要不要跳」只看这一集此刻播到哪儿，
-// 由 `useAutoSkipPrompt` 直接监听 `<video>` 的 playing / timeupdate 完成。
-// 内核只保留「别再静默瞬移」这条边界（自动跳统一走 5 秒可取消倒计时）。
+    // 片头/片尾不在这里静默瞬移：判断「要不要跳」只看这一集此刻播到哪儿，
+    // 由 `useAutoSkipPrompt` 直接监听 `<video>` 的 playing / timeupdate 完成。
+    // 内核也不再上报窗口态——那条状态已无消费者，只会在换集时和真实播放头打架。
 
     // 全屏元素是 `.art-video-player` 本身（ArtPlayer 的 `$player`），所以角标
     // 这类要跟着画面走的浮层由调用方 portal 进这个节点，而不是排在 stage 里。
@@ -1102,7 +1127,7 @@ export function usePlayerEngine({
       });
       // 线路已判死：冻结帧的使命结束，撤掉后把画面留给错误态，绝不让静帧盖住它。
       posterHold.finish(false);
-      setVideoError(message);
+      showVideoError(message);
       // 判死即作废该集的解析缓存：地址已经不可信，不能让下一次点击再命中它。
       onPlayFailedRef.current?.(cause);
     };
@@ -1222,6 +1247,10 @@ export function usePlayerEngine({
         // 字节在涨 = 极慢但活着：交给机器复位 unknown 累计（阈值真源在转换表，
         // 解释器不自己清零计数器）。
         sessionActorRef.current?.send({ type: "FRAG_GROWTH" });
+      },
+      // 卡顿提示要原始值（0 也要：那是「源没在交付」的证据）；控制栏对 0 渲染空串。
+      onSample: (bps) => {
+        rateBps = bps;
       },
       // 控件收起时也要继续更新，展开控制栏立刻是最新读数；元素还没建好就跳过这一拍。
       render: (label) => {
@@ -1463,6 +1492,8 @@ export function usePlayerEngine({
       // 海报保持的监听 / 渐隐定时器随卸载收回（DOM 由 art.destroy 移除）。
       posterHold.dispose();
       stopMeter();
+      stopStallHint();
+      stallHintEl.remove();
       clearSlowNotice();
       prefsWriter.dispose();
       video.removeEventListener("error", onError);

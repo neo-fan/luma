@@ -9,6 +9,7 @@ import type { MeterReading } from "./playerThroughputMeter";
 function harness(responses: Array<MeterReading | Error>) {
   const growth: number[] = [];
   const labels: string[] = [];
+  const samples: number[] = [];
   const urls: string[] = [];
   const pending: Array<() => void> = [];
   let cleared = false;
@@ -26,6 +27,7 @@ function harness(responses: Array<MeterReading | Error>) {
     },
     onGrowth: (total) => growth.push(total),
     render: (label) => labels.push(label),
+    onSample: (bps) => samples.push(bps),
     format: (bps) => (bps > 0 ? `${Math.round(bps / 1024)} KB/s` : ""),
     setInterval: (cb) => {
       pending.push(cb);
@@ -52,7 +54,7 @@ function harness(responses: Array<MeterReading | Error>) {
       await Promise.resolve();
     }
   };
-  return { growth, labels, urls, pump, meter, stop, cleared: () => cleared };
+  return { growth, labels, samples, urls, pump, meter, stop, cleared: () => cleared };
 }
 
 describe("throughput meter", () => {
@@ -126,5 +128,19 @@ describe("throughput meter", () => {
     h.stop();
     h.stop();
     expect(h.cleared()).toBe(true);
+  });
+
+  it("onSample 收原始速率：0 也交出去（卡顿提示要拿它当「源没在交付」的证据）", async () => {
+    const h = harness([
+      { bytesTotal: 100, bytesPerSec: 2048 },
+      { bytesTotal: 100, bytesPerSec: 0 },
+      { bytesTotal: 100 }, // 缺字段按 0
+      { bytesTotal: 100, bytesPerSec: Number.NaN }, // 非法值不交
+    ]);
+    for (let i = 0; i < 4; i += 1) {
+      await h.pump();
+    }
+    expect(h.samples).toEqual([2048, 0, 0]);
+    h.stop();
   });
 });

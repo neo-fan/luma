@@ -6,11 +6,8 @@
  * 空 `list`，前端于是只剩「未获取到影片详情」。这时按片名重新问一次本站，
  * 用新 id 再拉详情，是宿主层能做的通用兜底（不需要认识任何具体源）。
  */
-import { rankByTitle, titleMatchScore } from "./format";
+import { MIN_TITLE_MATCH_SCORE, rankByTitle, titleMatchScore } from "./format";
 import type { VodInfo } from "../types/luma";
-
-/** 只允许精确片名或片名包含关键词；弱相关会把用户送到另一部片子上。 */
-export const MIN_RECOVERY_SCORE = 2;
 
 export function pickRecoveryCandidate(
   list: readonly VodInfo[] | null | undefined,
@@ -23,7 +20,7 @@ export function pickRecoveryCandidate(
   }
   const ranked = rankByTitle([...list], keyword, (item) => item?.vod_name);
   for (const item of ranked) {
-    if (!item?.vod_id || titleMatchScore(item.vod_name, keyword) < MIN_RECOVERY_SCORE) {
+    if (!item?.vod_id || titleMatchScore(item.vod_name, keyword) < MIN_TITLE_MATCH_SCORE) {
       continue;
     }
     // 同一个 id 已经拉过空详情，再试一次没有意义。

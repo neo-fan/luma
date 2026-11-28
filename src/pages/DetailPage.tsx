@@ -7,9 +7,11 @@ import {
 } from "react";
 import type { Navigate } from "../lib/nav";
 import { useProxiedImage } from "../hooks/useProxiedImage";
+import { useAsyncAction } from "../hooks/useAsyncAction";
 import { useDoubanEnrichment } from "../hooks/useDoubanMeta";
 import Empty from "../components/Empty";
 import EpisodeButton from "../components/EpisodeButton";
+import EpisodeFilterBar from "../components/EpisodeFilterBar";
 import EpisodeGroups from "../components/EpisodeGroups";
 import ErrorBar from "../components/ErrorBar";
 import FavStar from "../components/FavStar";
@@ -21,11 +23,14 @@ import VodMetaHero from "../components/VodMetaHero";
 import {
   formatDuration,
   lineLabel,
+  relativeTime,
   parsePlayLines,
   sameTitle,
   toVodRef,
 } from "../lib/format";
 import type { Episode, PlayLine } from "../lib/format";
+import { episodePanelView } from "../lib/catalogState";
+import { EPISODE_FILTER_AT, filterEpisodes } from "../lib/episodeFilter";
 import { findPlayableSource } from "../lib/crossSourceRecovery";
 import { api, cacheKeys, errorMessage } from "../lib/invoke";
 import { ageCached, CACHE_TTL, peekFresh } from "../lib/queryClient";
@@ -163,7 +168,8 @@ export default function DetailPage({
   const [empty, setEmpty] = useState(false);
   const [reload, setReload] = useState(0);
   const [favorite, setFavorite] = useState(false);
-  const [favBusy, setFavBusy] = useState(false);
+  /** 收藏是单车道操作：同一帧的连点必须被挡（state 闭包做不到，见 useAsyncAction）。 */
+  const favoriteAction = useAsyncAction<"fav">();
   const [showSources, setShowSources] = useState(false);
   // 空详情（发现/推荐型源）时自动按片名去其它源找可播放版本的状态。
   const [fallback, setFallback] = useState<"idle" | "searching" | "none">(
@@ -439,22 +445,27 @@ export default function DetailPage({
   );
   const line = lines[lineIndex] ?? lines[0] ?? null;
 
-  /** 集数多时（动辄上百集）提供名称/序号过滤与倒序，index 保留原序号。 */
-  const episodes = useMemo(() => {
-    const list = (line?.episodes ?? []).map((episode, index) => ({
-      episode,
-      index,
-    }));
-    const word = episodeQuery.trim().toLowerCase();
-    const filtered = word
-      ? list.filter(
-          ({ episode, index }) =>
-            episode.name.toLowerCase().includes(word) ||
-            String(index + 1) === word,
-        )
-      : list;
-    return reverse ? filtered.slice().reverse() : filtered;
-  }, [line, episodeQuery, reverse]);
+  /**
+   * 集数多时（动辄上百集）提供名称/集号过滤与倒序，index 保留原序号。
+   * 口径与播放页选集面板共用 `lib/episodeFilter`：同一个词在两处筛出同一批集。
+   */
+  const episodes = useMemo(
+    () => filterEpisodes(line?.episodes ?? [], episodeQuery, reverse),
+    [line, episodeQuery, reverse],
+  );
+
+  /**
+   * 选集区该画哪一块：与播放页选集面板共用 `episodePanelView`。
+   *
+   * 第三个参数是**原始**集数——筛选出 0 条不等于「这条线路没有剧集」，那属于
+   * grid 分支里的「没有匹配的剧集」。有了这一层，「详情请求失败」也不会再被
+   * 说成「该影片没有提供播放地址」。
+   */
+  const episodeView = episodePanelView(
+    loading ? "loading" : error ? "error" : "ready",
+    lines.length,
+    line?.episodes.length ?? 0,
+  );
 
   /**
    * 「上次看到」一次只允许一格。
@@ -676,25 +687,24 @@ export default function DetailPage({
   };
 
   const toggleFavorite = async () => {
-    if (!vod || favBusy) {
+    if (!vod) {
       return;
     }
-    setFavBusy(true);
-    try {
-      const next = await api.favoritesToggle(toVodRef(siteKey, siteName, vod));
-      setFavorite(next);
-      // 事件型反馈走全局 toast：不再往页面里插一行 `.tip` 把内容顶下去。
-      if (next) {
-        notify.success("已加入收藏");
-      } else {
-        notify.info("已取消收藏");
+    await favoriteAction.run("fav", async () => {
+      try {
+        const next = await api.favoritesToggle(toVodRef(siteKey, siteName, vod));
+        setFavorite(next);
+        // 事件型反馈走全局 toast：不再往页面里插一行 `.tip` 把内容顶下去。
+        if (next) {
+          notify.success("已加入收藏");
+        } else {
+          notify.info("已取消收藏");
+        }
+      } catch (err) {
+        notify.error("收藏失败，请重试");
+        log.warn("favorite toggle failed", { message: errorMessage(err) });
       }
-    } catch (err) {
-      notify.error("收藏失败，请重试");
-      log.warn("favorite toggle failed", { message: errorMessage(err) });
-    } finally {
-      setFavBusy(false);
-    }
+    });
   };
 
   /** 换源只替换当前详情页，避免返回键在几十个源之间来回绕。 */
@@ -975,12 +985,7 @@ export default function DetailPage({
 
   const site = sites.find((item) => item.key === siteKey);
   const cacheAge = ageCached(detailKey);
-  const cacheLabel =
-    cacheAge === undefined
-      ? ""
-      : cacheAge < 60_000
-        ? "刚缓存"
-        : `${Math.floor(cacheAge / 60_000)} 分钟前缓存`;
+  const cacheLabel = cacheAge === undefined ? "" : `${relativeTime(cacheAge)}缓存`;
 
   return (
     <section className="page">
@@ -1048,7 +1053,7 @@ export default function DetailPage({
           titleExtra={
             <FavStar
               on={favorite}
-              busy={favBusy}
+              busy={favoriteAction.busy === "fav"}
               onToggle={() => void toggleFavorite()}
             />
           }
@@ -1113,12 +1118,21 @@ export default function DetailPage({
                 : `${lines.length} 条线路 · 当前线路 ${line?.episodes.length ?? 0} 集`}
             </span>
           </div>
-          {lines.length === 0 ? (
-            loading ? (
+          {/* 四态判定与播放页选集面板同一口径（`episodePanelView`）：线路到手就
+              先给数据，空线路时再区分「还在等 / 请求失败 / 源站真没给地址」。 */}
+          {episodeView !== "grid" ? (
+            episodeView === "loading" ? (
               // 交接实体只有片名/海报，没有播放串：用骨架占住「线路 chip +
               // 剧集格」的实际尺寸，而不是留一行灰字。省掉的是「到货那一刻
               // 下方内容整体下跳」——慢源 9s 时这一跳非常明显。
               <LinesSkeleton />
+            ) : episodeView === "error" ? (
+              // 详情请求失败，而不是「源站没给播放地址」——照实说。重试已在页头
+              // 刷新与上方错误条上，这里不再放第二个同样动作的按钮。
+              <Empty
+                title="剧集信息获取失败"
+                description="可以点右上角刷新重试，或换个源看看。"
+              />
             ) : (
               <Empty
                 title="暂无可播放剧集"
@@ -1156,31 +1170,23 @@ export default function DetailPage({
                 })}
               </div>
 
-              <div className="detail-episode-tools">
-                <input
-                  className="input"
-                  type="text"
-                  value={episodeQuery}
-                  placeholder="筛选剧集名称 / 集号"
-                  aria-label="筛选剧集"
-                  onChange={(event) => setEpisodeQuery(event.target.value)}
-                />
-                <IconButton
-                  name="sort"
-                  label={reverse ? "正序" : "倒序"}
-                  pressed={reverse}
-                  className="icon-btn--flip"
-                  onClick={() => setReverse((value) => !value)}
-                />
-                <span className="page-meta">显示 {episodes.length} 集</span>
-                {/* 线路与集名都落到「上次那集」时给出显式提示：剧集多时高亮
-                  那格通常在可视区外，光靠 `is-seen` 角标会让人以为没记住。 */}
-                {resume?.episodeName && resume.playFrom === line?.name ? (
-                  <span className="page-meta detail-episode-tools__seen">
-                    上次看到：{resume.episodeName}
-                  </span>
-                ) : null}
-              </div>
+              {(line?.episodes.length ?? 0) > EPISODE_FILTER_AT ? (
+                <EpisodeFilterBar
+                  query={episodeQuery}
+                  onQueryChange={setEpisodeQuery}
+                  reverse={reverse}
+                  onToggleReverse={() => setReverse((value) => !value)}
+                  shown={episodes.length}
+                >
+                  {/* 线路与集名都落到「上次那集」时给出显式提示：剧集多时高亮
+                    那格通常在可视区外，光靠 `is-seen` 角标会让人以为没记住。 */}
+                  {resume?.episodeName && resume.playFrom === line?.name ? (
+                    <span className="page-meta episode-tools__seen">
+                      上次看到：{resume.episodeName}
+                    </span>
+                  ) : null}
+                </EpisodeFilterBar>
+              ) : null}
 
               {line ? (
                 <EpisodeGroups

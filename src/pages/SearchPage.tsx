@@ -12,7 +12,7 @@ import SearchSkeleton from "../components/Skeleton";
 import VodCard from "../components/VodCard";
 import { api, errorMessage, toAppError } from "../lib/invoke";
 import { usePageState } from "../lib/usePageState";
-import { rankByTitle, titleMatchScore } from "../lib/format";
+import { MIN_TITLE_MATCH_SCORE, rankByTitle, titleMatchScore } from "../lib/format";
 import { favoriteFirst } from "../lib/siteFavorites";
 import { capItems } from "../lib/listLimits";
 import { putDetailSeed } from "../lib/handoff";
@@ -25,29 +25,14 @@ import {
 import { publishSearchResults } from "../lib/sourceCache";
 import { classifyFailure, groupFailures } from "../lib/failureReason";
 import { log } from "../lib/logger";
-import type { ResultPage, Site, VodInfo } from "../types/luma";
+import type { Site, VodInfo } from "../types/luma";
+import type { AggregateResult, AggregateRow } from "../lib/sources";
 
 // 流式全站搜索不限总墙钟：每站受后端默认 15s 单站超时约束，
 // 结果陆续上屏、全部站点跑完才收尾；用户随时可取消。
 
 /** 一次搜索最多保留的卡片数；统计仍按全量结果，界面明确提示截断。 */
 const MAX_SEARCH_HITS = 1200;
-
-interface AggregateRow {
-  siteKey: string;
-  ok: boolean;
-  data?: ResultPage;
-  error?: { code?: string; message?: string };
-}
-
-interface AggregateResult {
-  results: AggregateRow[];
-  ok: number;
-  failed: number;
-  total: number;
-  skipped?: number;
-  tookMs: number;
-}
 
 interface SearchPageProps {
   sites: Site[];
@@ -152,7 +137,7 @@ export default function SearchPage({
    */
   const commitHits = useCallback(
     (ranked: SearchHit[]) => {
-      setMatchCount(ranked.filter((hit) => hit.matchScore >= 2).length);
+      setMatchCount(ranked.filter((hit) => hit.matchScore >= MIN_TITLE_MATCH_SCORE).length);
       const capped = capItems(ranked, MAX_SEARCH_HITS);
       setTotalHits(capped.total);
       setHitsTruncated(capped.truncated);
@@ -419,7 +404,7 @@ export default function SearchPage({
             }
           }
           setProgress(
-            `${agg.ok}/${agg.total} 个站点响应，耗时 ${(agg.tookMs / 1000).toFixed(1)} 秒`,
+            `${agg.ok ?? 0}/${agg.total ?? selectableSites.length} 个站点响应，耗时 ${((agg.tookMs ?? 0) / 1000).toFixed(1)} 秒`,
           );
           // 搜索结果就是换源候选：立刻发布给 sourceCache，点进详情后
           // 换源图标直接读缓存，不必再发一次 20s 全站聚合。
@@ -482,11 +467,11 @@ export default function SearchPage({
           setFailures(breakdown.length);
           setSkipped(agg.skipped ?? 0);
           aggregateStats = {
-            total: agg.total,
-            ok: agg.ok,
-            failed: agg.failed,
+            total: agg.total ?? 0,
+            ok: agg.ok ?? 0,
+            failed: agg.failed ?? 0,
             skipped: agg.skipped ?? 0,
-            tookMs: agg.tookMs,
+            tookMs: agg.tookMs ?? 0,
           };
         }
       }
@@ -508,7 +493,7 @@ export default function SearchPage({
         scope: target === ALL_SITES ? "all" : target,
         ...(aggregateStats ?? {}),
         hits: ranked.length,
-        matched: ranked.filter((hit) => hit.matchScore >= 2).length,
+        matched: ranked.filter((hit) => hit.matchScore >= MIN_TITLE_MATCH_SCORE).length,
         elapsedMs: Date.now() - startedAt,
         // 归类后的分组计数：便于事后按类型统计（超时/验证码/解析…）。
         failureGroups: groupFailures(rawFailures).map(
@@ -693,9 +678,9 @@ export default function SearchPage({
     }
   };
 
-  const displayedMatchCount = hits.filter((hit) => hit.matchScore >= 2).length;
+  const displayedMatchCount = hits.filter((hit) => hit.matchScore >= MIN_TITLE_MATCH_SCORE).length;
   const visibleHits = onlyMatches
-    ? hits.filter((hit) => hit.matchScore >= 2)
+    ? hits.filter((hit) => hit.matchScore >= MIN_TITLE_MATCH_SCORE)
     : hits;
 
   return (

@@ -381,6 +381,35 @@ export default function HomePage({
       }
       setLoading(true);
       setError("");
+      /**
+       * 默认站没内容（或自己失败）时，顺延到下一个真有内容的站。
+       *
+       * 只在用户从未手动选站时生效；试过的站记进 `fallbackTriedRef`，避免
+       * A 空 → B 空 → 又回到 A 的循环。返回是否已经发起切站。
+       */
+      const fallbackToNextSite = async (): Promise<boolean> => {
+        if (
+          !isDefaultSite ||
+          userActedRef.current ||
+          fallbackTriedRef.current.has(siteKey)
+        ) {
+          return false;
+        }
+        fallbackTriedRef.current.add(siteKey);
+        const next = await findHomeSiteWithList(
+          usableHomeSites(sites),
+          siteKey,
+          (key) => api.home(key),
+          () => alive,
+        );
+        if (next && alive && !userActedRef.current) {
+          // onSiteChange 写 preferredSite 并持久化，下次冷启动直接用它；
+          // 切站后 effect 会带着新 siteKey 重跑，这里保持 loading 态。
+          onSiteChange(next);
+          return true;
+        }
+        return false;
+      };
       // 冷启动或刚导入配置后，站点写入与页面挂载可能抢跑，失败时自动重试一次。
       for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
@@ -410,30 +439,13 @@ export default function HomePage({
               );
             }
           }
-          // 冷启动默认站若**既没卡片也没分类**，自动往后找第一个真有内容的
-          // 站并记住，避免首页看起来「没数据」。只给分类的源不算空——它的分类
-          // 就是入口。仅发生在用户从未手动选站时；用户主动选的站一律尊重。
+          // 默认站**既没卡片也没分类**才算空（只有分类的源，分类就是入口）。
           if (
             alive &&
             (result?.list ?? []).length === 0 &&
-            (result?.classes ?? []).length === 0 &&
-            isDefaultSite &&
-            !userActedRef.current &&
-            !fallbackTriedRef.current.has(siteKey)
+            (result?.classes ?? []).length === 0
           ) {
-            fallbackTriedRef.current.add(siteKey);
-            void (async () => {
-              const next = await findHomeSiteWithList(
-                usableHomeSites(sites),
-                siteKey,
-                (key) => api.home(key),
-                () => alive,
-              );
-              if (next && alive && !userActedRef.current) {
-                // onSiteChange 写 preferredSite 并持久化，下次冷启动直接用它。
-                onSiteChange(next);
-              }
-            })();
+            void fallbackToNextSite();
           }
           return;
         } catch (err) {
@@ -443,29 +455,11 @@ export default function HomePage({
           if (attempt === 1) {
             rememberHome({ siteKey, data: null, storedAt: Date.now() });
             const message = errorMessage(err);
-            // 默认站「自己坏了」（脚本源 403、宿主超时等）和「成功但没内容」
-            // 一样要顺延：否则用户只看到「首页内容加载失败」，后面几十个能用
-            // 的站一次都不试。用户手动选过的站仍只报错，不擅自换站。
-            if (
-              isDefaultSite &&
-              !userActedRef.current &&
-              !fallbackTriedRef.current.has(siteKey)
-            ) {
-              fallbackTriedRef.current.add(siteKey);
-              const next = await findHomeSiteWithList(
-                usableHomeSites(sites),
-                siteKey,
-                (key) => api.home(key),
-                () => alive,
-              );
-              if (!alive) {
-                return;
-              }
-              if (next && !userActedRef.current) {
-                // 切站后 effect 会带着新 siteKey 重跑，这里保持 loading 态。
-                onSiteChange(next);
-                return;
-              }
+            // 「自己坏了」（脚本源 403、宿主超时等）和「成功但没内容」一样
+            // 要顺延：否则用户只看到加载失败，后面几十个能用的站一次都不试。
+            const switched = await fallbackToNextSite();
+            if (!alive || switched) {
+              return;
             }
             setError(message);
             setLoading(false);

@@ -78,6 +78,24 @@ describe("loadCached：命中新鲜缓存 / force / 并发去重", () => {
     expect(await loadCached("k", TTL, loader)).toBe("ok");
     expect(loader).toHaveBeenCalledTimes(2);
   });
+
+  it("isEmpty 命中的结果照常返回，但不留在缓存里", async () => {
+    const loader = vi.fn(async () => ({ list: [] as string[] }));
+    const isEmpty = (value: { list: string[] }) => value.list.length === 0;
+    expect(await loadCached("k", TTL, loader, false, isEmpty)).toEqual({ list: [] });
+    // 没有缓存 → 下一次必须回源（否则一次源站抖动会被 TTL 放大成整段空白）。
+    expect(peekFresh("k", TTL)).toBeUndefined();
+    await loadCached("k", TTL, loader, false, isEmpty);
+    expect(loader).toHaveBeenCalledTimes(2);
+  });
+
+  it("非空结果照常缓存（isEmpty 只拦空的那一次）", async () => {
+    const loader = vi.fn(async () => ({ list: ["a"] }));
+    await loadCached("k", TTL, loader, false, (value) => value.list.length === 0);
+    expect(peekFresh("k", TTL)).toEqual({ list: ["a"] });
+    await loadCached("k", TTL, loader, false, (value) => value.list.length === 0);
+    expect(loader).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("peekFresh：只认未过期条目", () => {

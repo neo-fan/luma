@@ -37,13 +37,22 @@ fn default_port() -> u16 {
 }
 /// 建连预算：DNS + TCP + TLS。
 const UPSTREAM_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// 单次读预算：连续这么久一个字节都没到，才判定这条上游流已经死了。
-///
-/// 这里**不能**用 `ClientBuilder::timeout`：它是整个请求的截止时间（含读完
-/// body）。慢 CDN 上一个 9MB 分片读到第 21 秒会被硬掐断，播放器收到半截分片
-/// → hls.js `fragLoadError` → 画面永久卡在转圈（2026-11-20 实测 meilinvps
-/// 线路）。分片的总时长本来就该由「有没有数据在动」来决定。
-const UPSTREAM_READ_TIMEOUT: Duration = Duration::from_secs(20);
+
+// 读空闲预算：连续这么久一个字节都没到，才判定这条上游流已经死了。分两档，与
+// 播放器自己的两档对齐（`src/lib/hlsBudget.ts`）。
+//
+// **不能用 `ClientBuilder::timeout`**：那是整个请求的截止时间（含读完 body），慢
+// CDN 上一个 9MB 分片读到第 21 秒就被硬掐断，播放器收到半截分片 →
+// `fragLoadError` → 永久转圈（2026-11-20 meilinvps 实测）。一次请求该下多久由带宽
+// 决定，「还活着吗」由两个字节之间隔了多久决定。
+//
+// 两个数字由 `upstream_read_budgets_track_player_hls_budget` 跨文件核对。
+
+/// 清单：与 hls.js 的 `manifestLoadingTimeOut` 同为 20s，反代更晚放手没有意义。
+const MANIFEST_READ_TIMEOUT: Duration = Duration::from_secs(20);
+/// 分片：与 `VOD_FRAG_TIMEOUT_MS` 同为 45s，**不得早于播放器**——反代先回 504 会让
+/// hls.js 从零重试，已下的字节白费（2026-11-28 日志：同一 `.ts` 相隔 22s 被重拉）。
+const MEDIA_READ_TIMEOUT: Duration = Duration::from_secs(45);
 // The fallback UA and the "fill in defaults" helper live in `netrules` so the
 // resolver and the proxy cannot drift apart. Some CDNs answer garbage (or a
 // 403 body that hls.js reports as `fragParsingError`) when no UA is present.
@@ -74,9 +83,11 @@ const DOWNSTREAM: [&str; 10] = [
 pub struct ProxyState {
     port: AtomicU16,
     allow_local: bool,
-    /// 分片/清单客户端：原样搬运（禁自动解压），带每跳重定向守卫与
-    /// 已审查 IP 钉住的 DNS resolver（见 guard）。
+    /// 清单客户端：原样搬运（禁自动解压），带每跳重定向守卫与已审查 IP 钉住的
+    /// DNS resolver（见 guard）；读空闲见 `MANIFEST_READ_TIMEOUT`。
     client: reqwest::Client,
+    /// 分片客户端：除读空闲按 `MEDIA_READ_TIMEOUT` 外，与 `client` 完全一致。
+    media_client: reqwest::Client,
     /// 封面专用：带 HTTP 缓存中间件（cacache 磁盘后端），守卫同上。
     image_client: Arc<ClientWithMiddleware>,
 }
@@ -85,12 +96,12 @@ pub struct ProxyState {
 /// reqwest 在客户端解码、但 `content-length` / `range` 仍是我们透传上游
 /// 头，长度对不上会让播放器截断分片。压缩只开在 `infra/http.rs` 的取数
 /// 客户端上（配置 / CMS / 豆瓣）。
-fn streaming_builder(allow_local: bool) -> reqwest::ClientBuilder {
+fn streaming_builder(allow_local: bool, read_timeout: Duration) -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         // 只限制「建连」与「两次读到数据之间的间隔」，不限制整个请求的墙钟时长：
         // 分片该下多久由带宽决定，卡住则由读超时兜住（见常量注释）。
         .connect_timeout(UPSTREAM_CONNECT_TIMEOUT)
-        .read_timeout(UPSTREAM_READ_TIMEOUT)
+        .read_timeout(read_timeout)
         .pool_idle_timeout(Duration::from_secs(60))
         .redirect(guard::redirect_guard(allow_local))
         .dns_resolver(guard::pinned_resolver())
@@ -186,7 +197,10 @@ pub fn start() -> Result<Arc<ProxyState>, AppError> {
     let state = Arc::new(ProxyState {
         port: AtomicU16::new(port),
         allow_local,
-        client: streaming_builder(allow_local)
+        client: streaming_builder(allow_local, MANIFEST_READ_TIMEOUT)
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new()),
+        media_client: streaming_builder(allow_local, MEDIA_READ_TIMEOUT)
             .build()
             .unwrap_or_else(|_| reqwest::Client::new()),
         image_client: Arc::new(wrap_image(image_base, &image_dir)),
@@ -254,6 +268,9 @@ fn bind_listener() -> Result<std::net::TcpListener, AppError> {
 }
 
 /// Build the player-facing proxy URL for one playable item (spec 7.5).
+///
+/// 拼接只有一处：`playlist::wrap_url`。清单重写与这里必须产出同一种串，
+/// 否则同一个参数会在两条路径上各丢一次（例如新增透传头时只改了一边）。
 pub fn build_proxy_url(
     port: u16,
     url: &str,
@@ -261,17 +278,13 @@ pub fn build_proxy_url(
     referer: Option<&str>,
     cookie: Option<&str>,
 ) -> String {
-    let mut out = format!("http://127.0.0.1:{port}/proxy?url={}", urlencode(url));
-    if let Some(ua) = ua.filter(|value| !value.is_empty()) {
-        out.push_str(&format!("&ua={}", urlencode(ua)));
-    }
-    if let Some(referer) = referer.filter(|value| !value.is_empty()) {
-        out.push_str(&format!("&referer={}", urlencode(referer)));
-    }
-    if let Some(cookie) = cookie.filter(|value| !value.is_empty()) {
-        out.push_str(&format!("&cookie={}", urlencode(cookie)));
-    }
-    out
+    let fwd = playlist::Fwd {
+        ua: ua.filter(|value| !value.is_empty()).map(str::to_string),
+        referer: referer.filter(|value| !value.is_empty()).map(str::to_string),
+        cookie: cookie.filter(|value| !value.is_empty()).map(str::to_string),
+        extra: None,
+    };
+    playlist::wrap_url(port, url, &fwd)
 }
 
 fn urlencode(input: &str) -> String {
@@ -301,6 +314,9 @@ use guard::*;
 pub(crate) use handlers::base64_decode;
 use handlers::*;
 use playlist::*;
+
+/// 清单体判定唯一实现：反代校验与点播探测共用（`crate::play` 也走这条）。
+pub(crate) use playlist::looks_like_playlist;
 
 #[cfg(test)]
 mod tests;

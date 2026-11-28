@@ -5,6 +5,7 @@
 //! caller did not supply one. A single `reqwest::Client` is reused so the
 //! connection pool survives across requests.
 
+use crate::constants::DEFAULT_TIMEOUT_MS;
 use crate::error::{code, AppError};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, USER_AGENT};
 use serde::{Deserialize, Serialize};
@@ -12,7 +13,8 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-const DEFAULT_TIMEOUT_MS: u64 = 10_000;
+/// 单次请求的总墙钟上限（含读完 body）：仅用于 CMS / 配置这类小响应，
+/// 播放链路走反代自己的读空闲预算，不受这里约束。
 const MAX_TIMEOUT_MS: u64 = 60_000;
 const MAX_REDIRECTS: usize = 5;
 

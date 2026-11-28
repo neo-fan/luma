@@ -65,9 +65,6 @@ export interface PlaybackControllerOptions {
   episodeName: string;
   playUrl: string;
   playFrom?: string;
-  /** 站点 `changeable: 0` 时禁止跨站自动换源；手动换源不受限。 */
-  allowFailover: boolean;
-  ledgerKey: string;
   navigate: Navigate;
   /**
    * 播放内核句柄：由页面在渲染期回填。用 ref 而不用入参，是为了解开
@@ -84,8 +81,6 @@ export interface PlaybackControllerOptions {
   resumeMsRef: MutableRefObject<number>;
   /** 控制栏「下一集」的 ref：markPhase 直接改 switching 字段，抢先一拍。 */
   episodeNavRef: MutableRefObject<EpisodeNavControl | null>;
-  failoverStarted: MutableRefObject<boolean>;
-  lineSwitchStarted: MutableRefObject<boolean>;
 }
 
 export interface PlaybackController {

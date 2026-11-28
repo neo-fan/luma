@@ -40,7 +40,7 @@ interface Options {
  *
  * 现在的判断只有一个问题：**这一集此刻播到哪儿了**。
  * - `playing` / `timeupdate` 时读 `<video>` 的 `currentTime` 与 `duration`：
- *   落在片头窗口且本集还没提示过 → 起 5 秒倒计时；
+ *   落在片头窗口且本集还没提示过 → 起倒计时（`AUTO_SKIP_COUNTDOWN_S`）；
  *   落在片尾窗口且本集还没提示过 → 起倒计时（`timeupdate` 覆盖「拖进片尾」）。
  * - 每集各记一份「提示过没有」，所以缓冲结束重播 `playing` 也不会重复提示；
  *   用户取消后本集不再打扰。
@@ -146,13 +146,13 @@ export function useAutoSkipPrompt({
       const pendingKind = pendingRef.current?.kind;
       if (pendingKind) {
         // 倒计时还在跑，但播放头已经不在那个窗口里了——典型是用户自己拖动
-        // 了进度条。此时必须撤掉倒计时，否则 5 秒后会把用户拽回片头/片尾。
+        // 了进度条。此时必须撤掉倒计时，否则到点会把用户拽回片头/片尾。
         if (!pendingStillValid(pendingKind, curMs, durMs, introMs, outroMs)) {
           cancel();
         }
         return;
       }
-      // 暂停 / 还没出画时不起跑：截图里 loading 状态挂着一个冻结在 5 秒的
+      // 暂停 / 还没出画时不起跑：截图里 loading 状态挂着一个冻结的
       // 「跳过片头」，而画面根本没开始播。等 playing 事件（真的出画）再判。
       if (video.paused || video.readyState < 2) {
         return;

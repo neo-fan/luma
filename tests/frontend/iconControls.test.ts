@@ -44,10 +44,13 @@ describe("icon-first controls", () => {
     expect(page).toContain('name="refresh"');
     expect(page).not.toContain("⇄ 换源");
     expect(page).not.toContain("↻ 刷新");
-    // 倒序改成带 aria-pressed 的排序图标（label 只是语义，不渲染成文字）
-    expect(page).toContain('className="icon-btn--flip"');
-    expect(page).toContain('name="sort"');
-    expect(page).toContain("pressed={reverse}");
+    // 倒序改成带 aria-pressed 的排序图标（label 只是语义，不渲染成文字）。
+    // 筛选行的实现已抽到 `EpisodeFilterBar`（详情页与播放页共用一份）。
+    expect(page).toContain("<EpisodeFilterBar");
+    const bar = read("src/components/EpisodeFilterBar.tsx");
+    expect(bar).toContain('className="icon-btn--flip"');
+    expect(bar).toContain('name="sort"');
+    expect(bar).toContain("pressed={reverse}");
   });
 
   it("next episode lives in the ArtPlayer control bar, prev episode is gone", () => {
@@ -74,8 +77,10 @@ describe("icon-first controls", () => {
 
   it("episode panel order toggle and now-playing dot use state, not text", () => {
     const panel = read("src/components/player/EpisodePanel.tsx");
-    expect(panel).toContain('name="sort"');
-    expect(panel).toContain("pressed={reverse}");
+    // 倒序按钮与筛选输入在同一行，实现在共用组件里——面板必须用它，而不是
+    // 自己再搭一份（两份实现曾让同一个筛选词在两处筛出不同的集）。
+    expect(panel).toContain("<EpisodeFilterBar");
+    expect(read("src/components/EpisodeFilterBar.tsx")).toContain('name="sort"');
     // 正在播放：视觉上是一枚点，文字只留给读屏（格子渲染统一在 EpisodeButton）
     expect(read("src/components/EpisodeButton.tsx")).toContain("sr-only");
   });

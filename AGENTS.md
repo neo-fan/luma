@@ -16,7 +16,7 @@ Luma 是 Windows 11 x64 的配置兼容播放框架（空壳框架，兼容 TVBo
 
 | 项 | 值 |
 |---|---|
-| 版本 | `2.2.1`（`package.json` 唯一来源；`tauri.conf.json` 直接指向它，`build.rs` 断言 Cargo 版本，`python tools/version_check.py` 一键核对） |
+| 版本 | `2.3.0`（`package.json` 唯一来源；`tauri.conf.json` 直接指向它，`build.rs` 断言 Cargo 版本，`python tools/version_check.py` 一键核对） |
 | 交付物 | `src-tauri/target/release/bundle/nsis/Luma_<version>_x64-setup.exe` |
 | 回归基线 | `python tools/check.py` 12/12；`pnpm test` 842（105 个文件）；`cargo test --lib` 310 passed / 2 ignored；`qjs-runner` cargo test 7 passed。日常改动只跑影响面（`python tools/affected.py --run`），全量只在跨模块 / 改契约 / 发版前跑 |
 | 窗口探针 | `node tools/run_probes.mjs --list`（需要 debug 窗口 + CDP 9222） |
@@ -42,7 +42,7 @@ Luma 是 Windows 11 x64 的配置兼容播放框架（空壳框架，兼容 TVBo
 - **Rust 分层是物理分层**：`infra/`、`domain/` 用 `#[path]` 映射，逻辑模块名仍是 `crate::config` 等，因此 43 个 command 路径零改动；`db↔store`、`proxy↔spider` 各自同层以规避环。
 - **配置双快照**：`imported_json` 是导入原件，**永不被运行策略改写**；`runtime_json` 由 `derive_runtime()` 单向派生（含 `enabled`/`disabledReason`）。fan-out / 播放 / 前端缓存只读 runtime；`find_site` 查 imported 以兼容旧收藏，`spider_invoke` 单点补策略检查防绕过。
 - **数据层**：`<data>/luma.db` 单库，WAL + 事务写，先提交再刷内存缓存；无迁移逻辑。数据目录 = `%APPDATA%\<identifier>`，`LUMA_DATA_DIR` 可覆盖，无便携布局。
-- **播放链路**：`playerContent` 取 playUrl + header → 反代重写 m3u8 → ArtPlayer/hls.js/mpegts.js → 失败依次：就地重连同一地址（800/1600/3200/6400ms，共 4 次）→ 仍失败则上报（换线 / 换源由 UI 选择发起，**不自动切换**）→ 第 4 级嗅探（隐藏 WebView2）；没有外部播放兜底。反代上游超时只看建连 10s 与读空闲 20s，**不得用整体墙钟截止**（会掐断慢分片）。
+- **播放链路**：`playerContent` 取 playUrl + header → 反代重写 m3u8 → ArtPlayer/hls.js/mpegts.js → 失败依次：就地重连同一地址（800/1600/3200/6400ms，共 4 次）→ 仍失败则上报（换线 / 换源由 UI 选择发起，**不自动切换**）→ 第 4 级嗅探（隐藏 WebView2）；没有外部播放兜底。反代上游超时只看建连 10s 与「两次读到数据之间的间隔」（清单 20s / 分片 45s，分片不得比播放器 `fragLoadingTimeOut` 更早放手，有单测跨文件核对），**不得用整体墙钟截止**（会掐断慢分片）。
 - **切换编排只有一份真源**：`src/hooks/playback/`（`intent ?? committed` + 代次令牌 + 串行提交门 + 手动持有）。换集 / 换源 / 换线的落地都必须经 controller 的同一个提交口；**禁止再引入第二套「当前播放目标」状态**（历史上四套状态互相覆盖，是切换错乱的结构性原因）。
 
 ## 支持范围
@@ -64,7 +64,7 @@ jar 走不通是硬事实（父类 `com.github.catvod.crawler.Spider` 不在 jar
 2. **随包运行时优先**：sidecar 运行时一律走 `paths::sidecar_roots()`，优先级 = 显式环境变量（`LUMA_PYTHON` / `LUMA_QJS_RUNNER`）→ 随包 `sidecars/python-embed`、exe 同目录 `qjs-runner.exe` → 宿主兜底。用户无需安装 Python；`prepare_runtime.py` 禁止硬编码本机路径。
 3. **契约单一真源** `contracts/luma.schema.json`：改字段先改 schema → `src/types/luma.ts` → Rust 序列化（`domain/spider/*`、`domain/config/*`）→ `python tests/offline/contract_check.py` 必须 `CONTRACT OK`。字段 camelCase、`additionalProperties: false`；不许删 TS 字段来「修」校验。
 4. **双快照不可越过**：运行策略只改 `runtime_json`，`imported_json` 一个字段都不许动。
-5. **换线只认证据**：`dead` 仅限 4xx/5xx、非 `#EXTM3U`、首分片是图片/HTML；超时算 `unknown`，连续 3 次才换。**慢 ≠ 死**。
+5. **换线只认证据**：`dead` 仅限 4xx/5xx、非 `#EXTM3U`、首分片是图片/HTML；超时算 `unknown`，连续 3 次才换。**慢 ≠ 死**。反过来，明确失败要快报：同一分片/清单连续 3 次 4xx/5xx 即熔断出错误卡，不让用户坐 30s 以上的转圈（hls 指数退避 ≈15s 才 fatal，别再叠 4 档重连）。源质量模拟用 `tools/sim/`（`node tools/sim/run.mjs dead 20`）。
 6. **headers 优先级**：爬虫显式 UA/Referer/Cookie > 配置级 `headers[]`（host 精确 → 通配）> 默认值（`okhttp/3.15` + `{scheme}://{host}/`）。默认值必须由反代最后补，不能提前折进 proxyUrl 的 query。
 7. **探针卫生**：会切后端 active 配置的探针，cleanup 必须 `location.reload()`，否则前端内存残留 stub 站点会让后续验收假失败；选择器加 `.content` 作用域（播放页常驻层也有 `.page-body`）。
 8. **真实配置 / 密钥不入库**：fixture 必须脱敏且只指向 `127.0.0.1`。

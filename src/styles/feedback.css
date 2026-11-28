@@ -315,7 +315,7 @@
   padding: 0 2px;
 }
 
-/* 剧集筛选行：与 `.detail-episode-tools` 同高同宽（--h-control / 260px），
+/* 剧集筛选行：与 `.episode-tools` 同高同宽（--h-control / 260px），
    等待期把它也占住，到货时剧集格不会整体上移。 */
 .sk-detail__tools {
   display: flex;

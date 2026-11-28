@@ -213,8 +213,8 @@ export function shouldSkipOutro(currentMs: number, durationMs: number, outro: nu
  *
  * 供 `useAutoSkipPrompt` 的事件回调与 200ms tick 共用一份判定。tick 那条不可省：
  * 续播 seek 落位、HLS 缓冲期间 `timeupdate` / `playing` 都可能不触发，只靠事件
- * 撤销会留下「播到一半还挂着 5 秒后跳过片头」的幽灵提示；paused 还会让 deadline
- * 一直顺延，提示永久停在 5 秒。
+ * 撤销会留下「播到一半还挂着『N 秒后跳过片头』」的幽灵提示；paused 还会让
+ * deadline 一直顺延，提示永久停在起始秒数。
  */
 export function pendingStillValid(
   kind: SkipKind,
@@ -232,10 +232,10 @@ export function pendingStillValid(
  * 自动跳过的提示倒计时秒数：配置了片头/片尾后，进入窗口时不立刻跳，而是给
  * 这么多秒的「即将自动跳过 · 可取消」提示，到点才跳。避免「没看清就被瞬移」。
  *
- * 5 秒：3 秒在慢源上刚好卡在「画面还在缓冲、提示已经消失」的缝里，来不及看清
- * 也来不及取消。
+ * 3 秒：够看清一行提示并点到「取消」，又不让每集开头干等着跳过去；暂停期间
+ * 倒计时冻结，所以慢源缓冲不会把这几秒耗在画面还没出来的空档里。
  */
-export const AUTO_SKIP_COUNTDOWN_S = 5;
+export const AUTO_SKIP_COUNTDOWN_S = 3;
 
 /** 倒计时显示用：剩余毫秒向上取整到秒（0 = 该跳了）。 */
 export function countdownSeconds(remainingMs: number): number {

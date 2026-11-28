@@ -9,8 +9,6 @@ interface PlayerStageProps {
   stage?: "parsing" | "connecting" | null;
   /** 点「刷新」重新获取地址中：播放器实例与控件保持不动，只显示中间提示。 */
   reloading?: boolean;
-  /** 自动换线路进行中（有希望自愈，不铺满错误面板）。 */
-  recovering?: boolean;
   playable: boolean;
   resolveError: string;
   /**
@@ -50,6 +48,8 @@ interface PlayerStageProps {
    * 单线路频道上摆出「换下一条线路」是个假出口：点下去只能得到一句
    * 「该频道只有一条线路」，而这句话会被归类成「播放失败」压在还在解析的
    * 画面上（2026-11-27 用户截图）。没有目标就不给按钮，出口是左侧换频道。
+   *
+   * 默认 `false`：漏传时宁可不摆按钮，也不摆假出口。两个调用方都显式传。
    */
   hasNextLine?: boolean;
   /** 正在切换线路：按钮置灰并换成进行中文案，防连点。 */
@@ -85,7 +85,6 @@ export default function PlayerStage({
   resolving,
   stage = null,
   reloading = false,
-  recovering = false,
   playable,
   resolveError,
   resolveFailure = null,
@@ -95,7 +94,7 @@ export default function PlayerStage({
   containerRef,
   poster,
   onNextLine,
-  hasNextLine = true,
+  hasNextLine = false,
   nextLineBusy = false,
   attemptKey,
   switching = false,
@@ -108,7 +107,7 @@ export default function PlayerStage({
   const errorVisible = Boolean(playbackError) && !switching;
   // 统一的「忙」（仅无实例的解析类状态走自绘卡片）：解析 / 重新获取 / 无结果但已请求。
   const pendingBusy = pending && !resolveError && !errorVisible;
-  const busy = !errorVisible && (resolving || reloading || recovering || pendingBusy);
+  const busy = !errorVisible && (resolving || reloading || pendingBusy);
   const [waited, setWaited] = useState(0);
   const startedAt = useRef(0);
   useEffect(() => {

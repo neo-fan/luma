@@ -6,6 +6,7 @@
  * 用户才能判断要不要继续这条线路。抽成纯函数便于单测。
  */
 import type { HistoryItem } from "../types/luma";
+import { relativeTime as formatRelative } from "./format";
 
 /** 播放进度：拿不到时长时只显示已看时长。 */
 export function progressText(item: Pick<HistoryItem, "positionMs" | "durationMs">): string {
@@ -17,27 +18,9 @@ export function progressText(item: Pick<HistoryItem, "positionMs" | "durationMs"
   return `已看 ${percent}%`;
 }
 
-/** 相对时间：历史列表里「3 小时前」比一串 ISO 更好扫。 */
+/** 相对时间：历史列表里「3 小时前」比一串 ISO 更好扫；超过一周给具体日期。 */
 export function relativeTime(ms: number, now = Date.now()): string {
-  if (!ms) {
-    return "";
-  }
-  const diff = now - ms;
-  if (diff < 60_000) {
-    return "刚刚";
-  }
-  if (diff < 3_600_000) {
-    return `${Math.floor(diff / 60_000)} 分钟前`;
-  }
-  if (diff < 86_400_000) {
-    return `${Math.floor(diff / 3_600_000)} 小时前`;
-  }
-  if (diff < 7 * 86_400_000) {
-    return `${Math.floor(diff / 86_400_000)} 天前`;
-  }
-  const date = new Date(ms);
-  const pad = (input: number) => String(input).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  return formatRelative(ms, now, { absoluteAfterDays: 7 });
 }
 
 /**

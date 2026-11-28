@@ -290,8 +290,8 @@ export function usePlayResolution({
       setResolveRetryable(false);
       setVideoError("");
       try {
-        // 硬上限兜底：单点超时是 playerContent 15s + sniff 15s，35s 已是余量，
-        // 任何更久都是源/网络真挂了或偶发无限挂起，必须给明确结论。
+        // 硬上限兜底：单点预算是 playerContent 30s + sniff 15s（见文件头），
+        // 这里已含余量；再久只可能是源/网络真挂了或无限挂起，必须给明确结论。
         const hardCap = new Promise<never>((_, reject) => {
           capReject = reject;
         });
@@ -305,9 +305,9 @@ export function usePlayResolution({
         // TVBox 链路：详情里的 playUrl 常常只是线路 id 或自定义 scheme
         // （weiguan://、PAN1-…、6105_0_1），必须让 spider 的 playerContent
         // 解析出真实直链再交给本地代理。编排细节收在 lib/episodeResolve，
-        // 与播放页的换线路 / 换源探测共用同一份规则。用户手选的线路给
-        // 15s 超时：慢源典型 4~5s，忙时更久，不该在首次解析就被判死跳走；
-        // 探测/换线链路保持 8s 不变。
+        // 与播放页的换线路 / 换源探测共用同一份规则。用户手选这一路给
+        // FIRST_PLAY_PLAYER_CONTENT_MS（覆盖源侧冷启动，见常量注释）；探测 /
+        // 换线链路各有自己的更短预算。
         const target = await Promise.race([
           resolveEpisodeTarget(siteKey, playFrom, playUrl, {
             playerContentTimeoutMs: FIRST_PLAY_PLAYER_CONTENT_MS,

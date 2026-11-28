@@ -6,6 +6,7 @@
  * 用户可以在导入前改掉，也可以在设置页随时重命名。
  */
 import type { ConfigMeta, ConfigSource } from "../types/luma";
+import { relativeTime } from "./format";
 
 /** 把用户输入/粘贴的配置名收敛成列表里能直接显示的形式。 */
 export function cleanConfigName(value: string, limit = 48): string {
@@ -89,21 +90,7 @@ export function formatImportedAt(value: string): string {
  * 「刚查过还是三天没查」；未知/0 显示破折号，不要伪造成「刚刚」。
  */
 export function formatRelativeTime(at: number | undefined, now = Date.now()): string {
-  if (!at || at <= 0) {
-    return "—";
-  }
-  const diff = Math.max(0, now - at);
-  const minute = 60_000;
-  if (diff < minute) {
-    return "刚刚";
-  }
-  if (diff < 60 * minute) {
-    return `${Math.floor(diff / minute)} 分钟前`;
-  }
-  if (diff < 24 * 60 * minute) {
-    return `${Math.floor(diff / (60 * minute))} 小时前`;
-  }
-  return `${Math.floor(diff / (24 * 60 * minute))} 天前`;
+  return relativeTime(at, now, { empty: "—" });
 }
 
 /**

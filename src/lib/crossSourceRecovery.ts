@@ -10,7 +10,7 @@
  * 共用 sourceCache，不会重复扇出），再并发探几个高分候选的详情，找一个
  * 真的带播放列表的源直接切过去。全部失败就留在错误页，由用户手动换源。
  */
-import { parsePlayLines } from "./format";
+import { MIN_TITLE_MATCH_SCORE, parsePlayLines } from "./format";
 import { api } from "./invoke";
 import { ensureSources } from "./sourceCache";
 import type { SourceOption } from "./sources";
@@ -19,7 +19,6 @@ import type { Site } from "../types/luma";
 /** 最多探 6 个候选：足够覆盖常见「前几个源都只是推荐位」的情况，又不拖慢首屏。 */
 const MAX_PROBES = 6;
 /** 与 sourceCache.view 一致的门槛：只认精确/包含片名，弱相关会把人送到别的片子。 */
-const MIN_MATCH_SCORE = 2;
 /**
  * 自愈只等 8 秒，而不是面板那套 20 秒全站预算。
  *
@@ -69,7 +68,7 @@ export async function findPlayableSource(
       (option) =>
         option.siteKey !== excludeSiteKey &&
         option.vodId.trim() !== "" &&
-        option.matchScore >= MIN_MATCH_SCORE &&
+        option.matchScore >= MIN_TITLE_MATCH_SCORE &&
         !blocked.has(option.siteKey),
     )
     // 自动切页没人复核，片名对错全押在这一个排序上：FongMi 的 autoFallback

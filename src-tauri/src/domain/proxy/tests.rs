@@ -245,7 +245,12 @@ async fn redirect_to_loopback_is_refused_not_followed() {
     let state = ProxyState {
         port: AtomicU16::new(0),
         allow_local: false,
-        client: streaming_builder(false).build().expect("streaming client"),
+        client: streaming_builder(false, MANIFEST_READ_TIMEOUT)
+            .build()
+            .expect("streaming client"),
+        media_client: streaming_builder(false, MEDIA_READ_TIMEOUT)
+            .build()
+            .expect("media client"),
         image_client: std::sync::Arc::new(wrap_image(
             reqwest::Client::builder()
                 .redirect(guard::redirect_guard(false))
@@ -661,7 +666,12 @@ async fn proxy_serves_last_good_playlist_when_upstream_fails() {
     let state = Arc::new(ProxyState {
         port: AtomicU16::new(9978),
         allow_local: true,
-        client: streaming_builder(true).build().expect("client"),
+        client: streaming_builder(true, MANIFEST_READ_TIMEOUT)
+            .build()
+            .expect("client"),
+        media_client: streaming_builder(true, MEDIA_READ_TIMEOUT)
+            .build()
+            .expect("media client"),
         image_client: Arc::new(ProxyState::image_client_in(&dir)),
     });
     let target = format!("http://{addr}/live.m3u8?n={}", std::process::id());
@@ -683,4 +693,39 @@ async fn proxy_serves_last_good_playlist_when_upstream_fails() {
     let second_body = to_bytes(second.into_body(), 4096).await.expect("second body");
     assert!(String::from_utf8_lossy(&second_body).contains("seg.ts"));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 读空闲预算必须与播放器的 hls 预算同口径。
+///
+/// 反代比播放器更早放手 = 分片白下 + hls.js 从零重试，用户看到的就是几十秒
+/// 卡顿（2026-11-28 release 日志 21:24 的两条 504 即此形状）。两个数字写在不同
+/// 语言的两个文件里，改一边忘了另一边就会悄悄退回原状，所以这里直接读前端常量核对。
+#[test]
+fn upstream_read_budgets_track_player_hls_budget() {    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/lib/hlsBudget.ts");
+    let text = std::fs::read_to_string(&path).expect("读取 src/lib/hlsBudget.ts");
+    let read_ms = |name: &str| -> u128 {
+        let tail = text
+            .split(&format!("{name} = "))
+            .nth(1)
+            .unwrap_or_else(|| panic!("hlsBudget.ts 里找不到 {name}"));
+        let digits: String = tail
+            .chars()
+            .skip_while(|ch| !ch.is_ascii_digit())
+            .take_while(|ch| ch.is_ascii_digit() || *ch == '_')
+            .filter(|ch| *ch != '_')
+            .collect();
+        digits
+            .parse()
+            .unwrap_or_else(|_| panic!("{name} 的值不是数字"))
+    };
+    // 分片：反代不得早于播放器放手。
+    assert_eq!(
+        read_ms("VOD_FRAG_TIMEOUT_MS"),
+        MEDIA_READ_TIMEOUT.as_millis()
+    );
+    // 清单：播放器 20s 就放弃，反代再等也没有收益。
+    assert_eq!(
+        read_ms("MANIFEST_TIMEOUT_MS"),
+        MANIFEST_READ_TIMEOUT.as_millis()
+    );
 }

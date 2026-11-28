@@ -541,6 +541,33 @@
   text-align: center;
 }
 
+/* ---- 卡顿时的速率提示 ------------------------------------------------------
+   出过画之后又卡住，画面只剩 ArtPlayer 的转圈：在它下方补一行「已等待 Ns ·
+   ↓ x KB/s」，让用户看到源还在往下走，而不是以为卡死了。元素挂在
+   `.art-video-player` 内部（全屏同样可见），层级在 loading 图标之下、画面之上，
+   pointer-events:none 不挡控制栏。显隐由 `playerStallHint` 写 inline opacity。 */
+.player-stall-hint {
+  position: absolute;
+  top: calc(50% + 46px);
+  left: 50%;
+  z-index: 65;
+  transform: translateX(-50%);
+  max-width: min(78%, 420px);
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(8, 10, 14, 0.55);
+  color: rgba(255, 255, 255, 0.86);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 160ms var(--ease);
+}
+
 /* 状态卡片里的「换下一条线路」：加载/失败时最常见的出路，别再让用户去
    右边的线路列表里找。overlay 整体 pointer-events:none，这里单独放开。 */
 .player-status__action {

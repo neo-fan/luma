@@ -6,7 +6,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { CACHE_TTL, dropCached, loadCached, putCached } from "./queryClient";
+import { CACHE_TTL, loadCached, putCached } from "./queryClient";
 import { rememberCards } from "./cardIndex";
 import { mergeHomeFallback, normalizeHomeResult } from "./home";
 import { pickRecoveryCandidate } from "./detailRecovery";
@@ -516,17 +516,19 @@ export const api = {
           merged = base;
         }
         if (merged.list.length === 0) {
-          // 首页一个卡片都没有：不写长缓存。源侧偶发失败（或一次响应错位）
-          // 若被缓存 5 分钟，用户切回来还是空，只能靠重启。
+          // 一个卡片都没有：只记现场。「不进缓存」由 `loadCached` 的 `isEmpty`
+          // 统一执行（三处空结果自愈共用同一条约束），这里不再各自 drop。
           log.warn("home recommendation empty", {
             siteKey,
             classes: merged.classes.length,
           });
-          dropCached(key);
         }
         return merged;
       },
       force,
+      // 首页空结果多是源侧偶发失败或一次响应错位：若被缓存 5 分钟，用户切回来
+      // 还是空，只能靠重启。
+      (result) => result.list.length === 0,
     ).then((result) => {
       // 纯发现型源（豆瓣[py] 等）没有 detailContent，详情页靠这份索引回填卡片。
       rememberCards(siteKey, result?.list);
@@ -555,17 +557,12 @@ export const api = {
         CACHE_TTL.category,
         () => spider<ResultPage>(siteKey, "categoryContent", [String(tid), page, true, extend]),
         withForce,
+        // 空页不缓存：否则一次抖动会把「翻到第 N 页是空的」钉住 5 分钟。
+        (result) => (result?.list?.length ?? 0) === 0,
       );
-    return loadCategoryPage(
-      load,
-      () => {
-        dropCached(key);
-      },
-      force,
-      (reason, attempt) => {
-        log.warn("category page retry", { siteKey, tid, page, reason, attempt });
-      },
-    ).then((result) => {
+    return loadCategoryPage(load, force, (reason, attempt) => {
+      log.warn("category page retry", { siteKey, tid, page, reason, attempt });
+    }).then((result) => {
       rememberCards(siteKey, result?.list);
       return result;
     });
@@ -604,15 +601,17 @@ export const api = {
           CACHE_TTL.detail,
           () => spider<VodInfo[]>(siteKey, "detailContent", [vodId]),
           force,
+          // 空详情不缓存（`loadCached` 统一执行）：下一跳要么按片名回查，
+          // 要么由用户重试，都不该先撞上十分钟的空白。
+          (result) => !result || result.length === 0,
         )
       : [];
     if (list && list.length > 0) {
       return list;
     }
     // 空详情多半是源站偶发失败，或该源压根不提供详情（发现/推荐类源直接
-    // `return {"list": []}`）。别缓存十分钟；同时留一条带站点与 id 的记录，
-    // 否则 UI 上只剩「未获取到影片详情」，无从复盘。
-    dropCached(key);
+    // `return {"list": []}`）。留一条带站点与 id 的记录，否则 UI 上只剩
+    // 「未获取到影片详情」，无从复盘。
     log.warn("detail empty", {
       siteKey,
       vodId,

@@ -452,6 +452,19 @@ async fn peek_media_prefix(
 }
 
 /** 重取响应元数据；`bytes_stream()` 会拿走 Response，所以必须在建流前抓完。 */
+/// 上游失败 → 网关状态码。
+///
+/// 只区分「等到超时」与「当场失败」：前端据此告诉用户是「源太慢」还是
+/// 「源拒绝」。同一套映射此前在四个失败出口各写一遍，body 读取那两处还
+/// 一律报 502，连超时也说不清。
+fn upstream_status(err: &reqwest::Error) -> StatusCode {
+    if err.is_timeout() {
+        StatusCode::GATEWAY_TIMEOUT
+    } else {
+        StatusCode::BAD_GATEWAY
+    }
+}
+
 fn response_meta(
     upstream: &reqwest::Response,
 ) -> (StatusCode, String, Vec<(&'static str, String)>) {
@@ -489,6 +502,14 @@ fn header_safe(reason: &str) -> String {
             }
         })
         .collect()
+}
+
+/// URL 后缀是不是 HLS 清单。
+///
+/// 只用于挑读超时预算（`MANIFEST_READ_TIMEOUT` / `MEDIA_READ_TIMEOUT`）：请求发出前
+/// 拿不到 content-type，只能看 URL。
+pub(super) fn is_playlist_path(target: &Url) -> bool {
+    target.path().to_ascii_lowercase().ends_with(".m3u8")
 }
 
 /** 清单失败时优先回最近一份成功清单；没有才落原来的 deny。 */
@@ -581,7 +602,14 @@ pub(super) async fn handle_proxy(
         extra: query.h.clone(),
     };
 
-    let mut request = state.client.get(target.clone());
+    // 读空闲预算按目标分档，必须在发请求前定下来（content-type 要等响应才有）。
+    let playlist_hint = is_playlist_path(&target);
+    let client = if playlist_hint {
+        &state.client
+    } else {
+        &state.media_client
+    };
+    let mut request = client.get(target.clone());
     // Config-level host headers (TVBox `headers[]`) come first so an explicit
     // ua/referer/cookie from the spider still wins. Building one list keeps
     // `RequestBuilder::header` from appending a duplicate User-Agent.
@@ -617,7 +645,6 @@ pub(super) async fn handle_proxy(
         }
     }
 
-    let playlist_hint = target.path().to_ascii_lowercase().ends_with(".m3u8");
     let playlist_key = playlist_hint.then(|| playlist_cache::key(&target, state.port(), &fwd));
     // GET 没有 body，try_clone 一定可用；留一份给「响应发出前」的有界重试。
     let mut retry_request = request.try_clone();
@@ -636,13 +663,8 @@ pub(super) async fn handle_proxy(
                         continue;
                     }
                 }
-                let status = if err.is_timeout() {
-                    StatusCode::GATEWAY_TIMEOUT
-                } else {
-                    StatusCode::BAD_GATEWAY
-                };
                 let reason = format!("upstream failed: {err}");
-                return stale_or_deny(playlist_key.as_deref(), &reason, status);
+                return stale_or_deny(playlist_key.as_deref(), &reason, upstream_status(&err));
             }
         }
     };
@@ -717,20 +739,19 @@ pub(super) async fn handle_proxy(
                 let retryable = !retried && !err.is_timeout() && retry_request.is_some();
                 if !retryable {
                     let reason = format!("upstream body failed: {err}");
-                    return stale_or_deny(playlist_key.as_deref(), &reason, StatusCode::BAD_GATEWAY);
+                    return stale_or_deny(playlist_key.as_deref(), &reason, upstream_status(&err));
                 }
                 let next = retry_request.take().expect("retry_request checked above");
                 tracing::warn!(url = %target, error = %err, "upstream body stopped early, retrying once");
                 let second = match next.send().await {
                     Ok(response) => response,
                     Err(err2) => {
-                        let status2 = if err2.is_timeout() {
-                            StatusCode::GATEWAY_TIMEOUT
-                        } else {
-                            StatusCode::BAD_GATEWAY
-                        };
                         let reason = format!("upstream retry failed: {err2}");
-                        return stale_or_deny(playlist_key.as_deref(), &reason, status2);
+                        return stale_or_deny(
+                            playlist_key.as_deref(),
+                            &reason,
+                            upstream_status(&err2),
+                        );
                     }
                 };
                 let (second_status, _second_content_type, second_carried) = response_meta(&second);
@@ -743,7 +764,11 @@ pub(super) async fn handle_proxy(
                     }
                     Err(err2) => {
                         let reason = format!("upstream retry body failed: {err2}");
-                        return stale_or_deny(playlist_key.as_deref(), &reason, StatusCode::BAD_GATEWAY);
+                        return stale_or_deny(
+                            playlist_key.as_deref(),
+                            &reason,
+                            upstream_status(&err2),
+                        );
                     }
                 }
             }
@@ -829,10 +854,9 @@ pub(super) fn disguised_ts_offset(buffer: &[u8]) -> Option<usize> {
 }
 
 /// Decode a percent-encoded fragment (TVBox embeds URL-encoded header values,
-/// e.g. `User-Agent=Mozilla/5.0%20(...)`). Hand-rolled to avoid pulling in a
-/// `%XX` -> byte, `+` stays literal (header values, not form
-/// data), then UTF-8 decode. Invalid UTF-8 falls back to the raw input rather
-/// than rejecting the header. 唯一实现在 `infra::pct`。
+/// e.g. `User-Agent=Mozilla/5.0%20(...)`). `+` stays literal (header values,
+/// not form data); invalid UTF-8 falls back to the raw input rather than
+/// rejecting the header. 唯一实现在 `infra::pct`，这里只保留历史调用路径。
 pub(super) fn percent_decode(input: &str) -> String {
     crate::pct::percent_decode(input)
 }
@@ -1058,11 +1082,7 @@ pub(super) async fn handle_spider_proxy(kind: &str, pairs: &[(String, String)]) 
     let site = site_key
         .as_deref()
         .and_then(crate::spider::play_site_by_key)
-        .or_else(crate::spider::last_play_site)
-        .or_else(|| {
-            // 兜底：从注册表里按 site_key 再取一次（site_key 有但注册表刚被并发覆盖时）。
-            site_key.as_deref().and_then(crate::spider::play_site_by_key)
-        });
+        .or_else(crate::spider::last_play_site);
     let Some(site) = site else {
         return deny(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -1228,6 +1248,24 @@ mod tests {
     fn header_safe_replaces_controls_and_caps_length() {
         assert_eq!(header_safe("boom\nnext"), "boom next");
         assert_eq!(header_safe(&"x".repeat(200)).len(), 120);
+    }
+
+    /// 读超时的客户端按后缀分流：清单 20s、分片 45s。判错了就是「分片被提前
+    /// 掐断 → hls.js 从零重试」那个几十秒卡顿。
+    #[test]
+    fn playlist_hint_only_matches_manifest_suffix() {
+        let url = |text: &str| Url::parse(text).expect("url");
+        assert!(is_playlist_path(&url("https://cdn.example/vod/index.m3u8")));
+        assert!(is_playlist_path(&url(
+            "https://cdn.example/vod/index.M3U8?token=abc"
+        )));
+        assert!(!is_playlist_path(&url(
+            "https://cdn.example/ts/Wl4YBA5VBlMLDRtXWwYDAlVQH1hZUFcK.ts"
+        )));
+        // 查询串里出现 m3u8 不算清单：后缀看的是 path
+        assert!(!is_playlist_path(&url(
+            "https://cdn.example/proxy?url=a.m3u8"
+        )));
     }
 
     #[tokio::test]

@@ -14,7 +14,7 @@
  * 预建索引。切源需要的详情由 `warmDetails()` 提前写进 数据缓存，切换时
  * 详情页 / 播放页首屏即命中。
  */
-import { normalizeTitle, parsePlayLines } from "./format";
+import { MIN_TITLE_MATCH_SCORE, normalizeTitle, parsePlayLines } from "./format";
 import { api } from "./invoke";
 import {
   collectSourceOptions,
@@ -380,7 +380,7 @@ class MemorySourceCache implements SourceCache {
       options,
       stats: {
         ...baseStats,
-        matched: options.filter((item) => item.matchScore >= 2).length,
+        matched: options.filter((item) => item.matchScore >= MIN_TITLE_MATCH_SCORE).length,
       },
       origin: origins.size === 0 ? "none" : origins.size === 1 ? [...origins][0] : "mixed",
       complete: exact || this.isComplete(key),
@@ -494,7 +494,7 @@ class MemorySourceCache implements SourceCache {
 
   async warmDetails(options: readonly SourceOption[]): Promise<void> {
     const targets = options
-      .filter((option) => option.matchScore >= 2)
+      .filter((option) => option.matchScore >= MIN_TITLE_MATCH_SCORE)
       .slice(0, WARM_LIMIT)
       .filter((option) => !this.warmed.has(`${option.siteKey}:${option.vodId}`));
     if (targets.length === 0) {

@@ -100,20 +100,11 @@ async fn probe_playlist(url: &str, headers: &[(String, String)]) -> Option<Strin
             Err(_) => break,
         }
     }
-    if looks_like_playlist(&body) {
+    if proxy::looks_like_playlist(&body) {
         Some(final_url)
     } else {
         None
     }
-}
-
-/// 首行是 `#EXTM3U` 才算列表：很多页面式直播地址其实返回的是 HTML 播放器。
-fn looks_like_playlist(body: &[u8]) -> bool {
-    let text = String::from_utf8_lossy(body);
-    // BOM 不在 `trim_start` 的空白集合里，先单独剥掉；列表首行也可能有缩进。
-    let text = text.trim_start_matches('\u{feff}').trim_start();
-    let head: String = text.chars().take(7).collect();
-    head.eq_ignore_ascii_case("#EXTM3U")
 }
 
 fn kind_of(url: &str) -> String {
@@ -451,6 +442,7 @@ pub fn open_external(url: String) -> Result<(), AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::proxy::looks_like_playlist;
 
     #[test]
     fn classify_detects_stream_kinds() {

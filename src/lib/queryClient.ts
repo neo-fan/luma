@@ -60,20 +60,35 @@ export const queryClient = new QueryClient({
  * 命中新鲜缓存即返回，否则调用 loader（同 key 并发共享一个请求）。
  * `force` 为真时绕过新鲜度强制回源——语义与原 `pageCache.load` 完全一致。
  * loader 抛错不写缓存（react-query 只缓存 fulfilled 结果），下次 load 可重试。
+ *
+ * `isEmpty` 是本项目「空结果绝不留在缓存里」的唯一执行点。源站抖动常表现为
+ * 一次 `{"list":[]}`（py 源还会把网络异常 catch 成空结果），若被 5~10 分钟的
+ * TTL 收下，用户切走再回来、翻下一页、换分类看到的都还是空，只能重启自救。
+ * 三个调用方各自的自愈手段不同（首页补推荐流、分类原地重试一次、详情按片名
+ * 回查），但这条约束必须一致——漏一个就是那条链路「卡在空白 5 分钟」。
  */
 export function loadCached<T>(
   key: string,
   ttlMs: number,
   loader: () => Promise<T>,
   force = false,
+  isEmpty?: (value: T) => boolean,
 ): Promise<T> {
-  return queryClient.fetchQuery<T>({
-    queryKey: [key],
-    queryFn: loader,
-    // force：staleTime=0，永远判旧 → 必回源；否则 ttlMs 内视为新鲜直接返回缓存。
-    staleTime: force ? 0 : ttlMs,
-    gcTime: GC_TIME,
-  });
+  return queryClient
+    .fetchQuery<T>({
+      queryKey: [key],
+      queryFn: loader,
+      // force：staleTime=0，永远判旧 → 必回源；否则 ttlMs 内视为新鲜直接返回缓存。
+      staleTime: force ? 0 : ttlMs,
+      gcTime: GC_TIME,
+    })
+    .then((value) => {
+      if (isEmpty?.(value)) {
+        // 结果已经返回给调用方（它可能还要自愈），但不能留在缓存里。
+        dropCached(key);
+      }
+      return value;
+    });
 }
 
 /**

@@ -23,6 +23,8 @@ export interface ThroughputMeterOptions {
   onGrowth: (bytesTotal: number) => void;
   /** 把速率写进控制栏；元素可能还没建好，返回 false 表示这一拍不写。 */
   render: (label: string) => void;
+  /** 原始速率（字节/秒）的旁路订阅：卡顿提示要用，包括 `0`（见下方 `render`）。 */
+  onSample?: (bytesPerSec: number) => void;
   format: (bytesPerSec: number) => string;
   intervalMs?: number;
   setInterval?: (cb: () => void, ms: number) => number;
@@ -37,7 +39,7 @@ export interface ThroughputMeter {
 }
 
 export function createThroughputMeter(options: ThroughputMeterOptions): ThroughputMeter {
-  const { fallbackBase, status, fetchJson, onGrowth, render, format } = options;
+  const { fallbackBase, status, fetchJson, onGrowth, render, format, onSample } = options;
   const intervalMs = options.intervalMs ?? 1_000;
   const setInterval = options.setInterval ?? ((cb, ms) => window.setInterval(cb, ms));
   const clearInterval = options.clearInterval ?? ((handle) => window.clearInterval(handle));
@@ -61,7 +63,11 @@ export function createThroughputMeter(options: ThroughputMeterOptions): Throughp
           lastTotal = total;
           onGrowth(total);
         }
-        const rate = format(Number(body.bytesPerSec ?? 0));
+        const bps = Number(body.bytesPerSec ?? 0);
+        if (Number.isFinite(bps)) {
+          onSample?.(bps);
+        }
+        const rate = format(bps);
         if (rate) {
           render(`↓ ${rate}`);
         }

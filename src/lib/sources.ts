@@ -6,7 +6,7 @@
  * 保持当前集」抽成纯函数，聚合 IO 由 `fetchSourceRows()` 统一发出，
  * 缓存与去重交给 `sourceCache`，避免面板 / 详情 / 播放各写一套搜索规则。
  */
-import { titleMatchScore } from "./format";
+import { MIN_TITLE_MATCH_SCORE, titleMatchScore } from "./format";
 import type { Episode, PlayLine } from "./format";
 import { api } from "./invoke";
 import type { ResultPage, Site, SpiderRequest } from "../types/luma";
@@ -203,7 +203,7 @@ export async function fetchSourceRows(
       failed: agg.failed ?? 0,
       skipped: agg.skipped ?? 0,
       tookMs: agg.tookMs ?? 0,
-      matched: options.filter((item) => item.matchScore >= 2).length,
+      matched: options.filter((item) => item.matchScore >= MIN_TITLE_MATCH_SCORE).length,
     },
   };
 }

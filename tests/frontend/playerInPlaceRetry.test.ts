@@ -24,10 +24,11 @@ describe("in-place reconnect after a fatal network error", () => {
     // 退避表就是预算：4 次，约 12 秒。改成 0 次等于回到「只能刷新」。
     expect(decoders).toContain("const RETRY_DELAYS_MS = [800, 1_600, 3_200, 6_400] as const;");
     // 时间型致命错误先走重连；顺序反了就等于永不重连。
-    const retry = decoders.indexOf("if (timing && retryInPlace(");
-    const failover = decoders.indexOf("host.session.failover(");
+    const handler = decoders.slice(decoders.indexOf("hls.on(Hls.Events.ERROR"));
+    const retry = handler.indexOf("if (isTimingFailure(data.details) && retryInPlace(");
+    const report = handler.indexOf("reportLineFailure(");
     expect(retry).toBeGreaterThan(-1);
-    expect(failover).toBeGreaterThan(retry);
+    expect(report).toBeGreaterThan(retry);
     // 恢复动作必须是 hls.js 官方给 network-error 的 startLoad()，不是换地址。
     expect(decoders).toContain("hls.startLoad();");
     expect(decoders).not.toContain("hls.loadSource(url);\n      }, delay);");
@@ -36,7 +37,7 @@ describe("in-place reconnect after a fatal network error", () => {
   it("reloads the manifest when the manifest itself never arrived", () => {
     // `startLoad()` 在 levels 为空时是空操作（hls.js StreamController），
     // 清单级失败只重连分片等于没重连。
-    expect(decoders).toContain('retryInPlace(String(data.details ?? "").startsWith("manifest"))');
+    expect(decoders).toContain('retryInPlace(details.startsWith("manifest"), retries)');
     expect(decoders).toContain("hls.loadSource(url);");
   });
 
@@ -57,6 +58,17 @@ describe("in-place reconnect after a fatal network error", () => {
     expect(cancel).toBeLessThan(decoders.indexOf("hls.destroy();", destroy));
   });
 
+  it("spends one retry, not four, when the source already answered 5xx", () => {
+    // 死链模拟（2026-11-28）：4 档退避 + 每轮 hls 内部 4 次重试 = 40s 仍是转圈，
+    // 错误卡始终不出现。状态码是源自己的表态，复查一次足够。
+    expect(decoders).toContain("const HARD_STATUS_RETRIES = 1;");
+    expect(decoders).toContain(
+      "const retries = status === null ? RETRY_DELAYS_MS.length : HARD_STATUS_RETRIES;",
+    );
+    // 文案要能指认是谁的问题，而不是笼统一句「网络波动」。
+    expect(decoders).toContain("线路返回错误（HTTP ${status}）");
+  });
+
   it("tells the user it is reconnecting instead of staying silent", () => {
     expect(decoders).toContain("正在重连");
     // 过程态走播放器内 notice，不占用错误卡片。
@@ -67,7 +79,10 @@ describe("in-place reconnect after a fatal network error", () => {
 describe("proxy streaming timeouts", () => {
   it("bounds connect and idle reads, not the whole request", () => {
     expect(proxyMod).toContain(".connect_timeout(UPSTREAM_CONNECT_TIMEOUT)");
-    expect(proxyMod).toContain(".read_timeout(UPSTREAM_READ_TIMEOUT)");
+    expect(proxyMod).toContain(".read_timeout(read_timeout)");
+    // 两档预算各自装到对应的客户端上。
+    expect(proxyMod).toContain("streaming_builder(allow_local, MANIFEST_READ_TIMEOUT)");
+    expect(proxyMod).toContain("streaming_builder(allow_local, MEDIA_READ_TIMEOUT)");
     // 这条就是本次卡住的根因：总时长截止会把「慢但在下」的分片掐断。
     expect(proxyMod).not.toContain(".timeout(UPSTREAM_TIMEOUT)");
   });

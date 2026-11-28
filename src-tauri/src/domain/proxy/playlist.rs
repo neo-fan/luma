@@ -54,12 +54,16 @@ pub(super) fn absolutize(base: &Url, uri: &str) -> String {
 /// HTML error page. Only a body whose first meaningful line is `#EXTM3U` can be
 /// handed to hls.js; tolerating a BOM / leading blank lines because some
 /// encoders prepend them.
-pub(super) fn looks_like_playlist(text: &str) -> bool {
+pub(crate) fn looks_like_playlist(body: impl AsRef<[u8]>) -> bool {
+    let text = String::from_utf8_lossy(body.as_ref());
     text.trim_start_matches('\u{feff}')
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
-        .is_some_and(|line| line.starts_with("#EXTM3U"))
+        .is_some_and(|line| {
+            line.get(..7)
+                .is_some_and(|head| head.eq_ignore_ascii_case("#EXTM3U"))
+        })
 }
 
 /// First `limit` bytes on one line, for log lines and error bodies.

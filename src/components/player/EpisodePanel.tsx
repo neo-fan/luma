@@ -1,9 +1,11 @@
 import { useMemo, useState } from "react";
 import EpisodeButton from "../EpisodeButton";
+import EpisodeFilterBar from "../EpisodeFilterBar";
 import EpisodeGroups from "../EpisodeGroups";
 import IconButton from "../IconButton";
 import { episodePanelView } from "../../lib/catalogState";
 import type { CatalogStatus } from "../../lib/catalogState";
+import { EPISODE_FILTER_AT, filterEpisodes } from "../../lib/episodeFilter";
 import { lineLabel, type PlayLine } from "../../lib/format";
 
 interface EpisodePanelProps {
@@ -32,9 +34,6 @@ interface EpisodePanelProps {
   onSwitchSource?: () => void;
 }
 
-/** 长剧集才值得给筛选框，短剧多一个输入框纯属噪音。 */
-const FILTER_AT = 24;
-
 /**
  * 选集区（常驻在播放器下方）：线路 chip 切换 + 全剧集直达。
  * 索引始终指向**原始**剧集数组，筛选/倒序只影响展示顺序。
@@ -58,13 +57,11 @@ export default function EpisodePanel({
 
   const episodes = lines[panelLine]?.episodes ?? [];
   const view = episodePanelView(status, lines.length, episodes.length);
-  const visible = useMemo(() => {
-    const keyword = query.trim().toLowerCase();
-    const indexed = episodes
-      .map((episode, index) => ({ episode, index }))
-      .filter(({ episode }) => !keyword || episode.name.toLowerCase().includes(keyword));
-    return reverse ? indexed.reverse() : indexed;
-  }, [episodes, query, reverse]);
+  // 筛选口径与详情页共用一份（`lib/episodeFilter`）：同一个词在两处必须筛出同一批集。
+  const visible = useMemo(
+    () => filterEpisodes(episodes, query, reverse),
+    [episodes, query, reverse],
+  );
 
   return (
     <section className={loading ? "player-episodes is-loading" : "player-episodes"}>
@@ -137,25 +134,14 @@ export default function EpisodePanel({
             </div>
           ) : null}
 
-          {episodes.length > FILTER_AT ? (
-            <div className="player-episodes__tools">
-              <input
-                className="input"
-                type="text"
-                value={query}
-                placeholder="筛选集数（如 12、第2季）"
-                aria-label="筛选剧集"
-                onChange={(event) => setQuery(event.target.value)}
-              />
-              <IconButton
-                name="sort"
-                label={reverse ? "正序" : "倒序"}
-                pressed={reverse}
-                className="icon-btn--flip"
-                onClick={() => setReverse((v) => !v)}
-              />
-              <span className="page-meta">显示 {visible.length} 集</span>
-            </div>
+          {episodes.length > EPISODE_FILTER_AT ? (
+            <EpisodeFilterBar
+              query={query}
+              onQueryChange={setQuery}
+              reverse={reverse}
+              onToggleReverse={() => setReverse((v) => !v)}
+              shown={visible.length}
+            />
           ) : null}
 
           <div className="player-episodes__gridwrap" aria-busy={loading || undefined}>

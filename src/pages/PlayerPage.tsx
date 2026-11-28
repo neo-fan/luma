@@ -195,8 +195,6 @@ export default function PlayerPage({
     episodeName,
     playUrl,
     playFrom,
-    allowFailover,
-    ledgerKey,
     navigate,
     engineRef,
     videoRef,
@@ -207,8 +205,6 @@ export default function PlayerPage({
     flushHistoryRef,
     resumeMsRef,
     episodeNavRef,
-    failoverStarted,
-    lineSwitchStarted,
   });
 
   const {
@@ -493,7 +489,6 @@ export default function PlayerPage({
     lineSwitchStarted,
     episodeNavRef,
     canNext: canPlayNext,
-    switching,
     reloadRef,
     resumeMsRef,
     onDisplaced,
@@ -617,7 +612,7 @@ export default function PlayerPage({
         }
       : null;
   const preResolveGuardRef = useRef({ resolving: true, switching: false });
-  preResolveGuardRef.current = { resolving, switching: switchTip !== "" };
+  preResolveGuardRef.current = { resolving, switching };
 
   const runPreResolve = useCallback(async () => {
     const state = preResolveRef.current;
@@ -818,9 +813,9 @@ export default function PlayerPage({
         reloading={reloading}
         switching={switching || engine.switching}
         playable={playable}
-        recovering={false}
         pending={resolved === null}
-        resolveError={switchedUrlRef.current ? "" : resolveError}
+        resolveError={resolveError}
+        hasNextLine={lines.length > 1}
         playbackError={playbackError}
         retryable={resolveRetryable}
         containerRef={containerRef}

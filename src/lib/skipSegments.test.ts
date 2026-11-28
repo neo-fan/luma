@@ -228,7 +228,7 @@ describe("pendingStillValid：在跑的倒计时跟着播放头走", () => {
 });
 
 describe("倒计时秒数", () => {
-  it("是 5（慢源上 3 秒来不及看清/取消）", () => {
-    expect(AUTO_SKIP_COUNTDOWN_S).toBe(5);
+  it("是 3（够看清提示并点到取消，又不让开头干等）", () => {
+    expect(AUTO_SKIP_COUNTDOWN_S).toBe(3);
   });
 });

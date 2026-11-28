@@ -132,6 +132,50 @@ export function plainText(input: string | undefined): string {
     .trim();
 }
 
+/**
+ * 「同一部片」的最低片名相关度：2 = 片名互相包含，1 = 仅过半逐字命中。
+ *
+ * 搜索统计、换源候选、跨源恢复都以此为准。曾经各写一个字面量 2，注释还
+ * 互相声称「与某某一致」，结果谁都没有真源。
+ */
+export const MIN_TITLE_MATCH_SCORE = 2;
+
+export interface RelativeTimeOptions {
+  /** 值缺失（0 / undefined）时的占位：历史列表给空串（整段省略），设置页给「—」。 */
+  empty?: string;
+  /** 超过这个天数改显示 `YYYY-MM-DD`；不设则一直「N 天前」。 */
+  absoluteAfterDays?: number;
+}
+
+/** 毫秒时间戳 → 「刚刚 / N 分钟前 / N 小时前 / N 天前」。 */
+export function relativeTime(
+  ms: number | null | undefined,
+  now = Date.now(),
+  options: RelativeTimeOptions = {},
+): string {
+  if (!ms || ms <= 0) {
+    return options.empty ?? "";
+  }
+  const diff = Math.max(0, now - ms);
+  if (diff < 60_000) {
+    return "刚刚";
+  }
+  if (diff < 3_600_000) {
+    return `${Math.floor(diff / 60_000)} 分钟前`;
+  }
+  if (diff < 86_400_000) {
+    return `${Math.floor(diff / 3_600_000)} 小时前`;
+  }
+  const days = Math.floor(diff / 86_400_000);
+  const cutoff = options.absoluteAfterDays;
+  if (cutoff !== undefined && days >= cutoff) {
+    const date = new Date(ms);
+    const pad = (value: number) => String(value).padStart(2, "0");
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  }
+  return `${days} 天前`;
+}
+
 /** 毫秒 → `mm:ss` 或 `h:mm:ss`。 */
 export function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) {

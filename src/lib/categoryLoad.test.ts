@@ -12,51 +12,50 @@ const pageWith = (count: number): ResultPage => ({
 });
 
 describe("loadCategoryPage", () => {
-  it("returns a non-empty page without retrying or invalidating", async () => {
+  it("returns a non-empty page without retrying", async () => {
     const load = vi.fn(async () => pageWith(20));
-    const invalidate = vi.fn();
-    const result = await loadCategoryPage(load, invalidate);
+    const result = await loadCategoryPage(load);
     expect(result.list).toHaveLength(20);
     expect(load).toHaveBeenCalledTimes(1);
-    expect(invalidate).not.toHaveBeenCalled();
   });
 
-  it("drops a transient empty result from cache and retries once", async () => {
+  it("retries once when the first page is empty", async () => {
     const load = vi.fn().mockResolvedValueOnce(pageWith(0)).mockResolvedValueOnce(pageWith(20));
-    const invalidate = vi.fn();
     const onRetry = vi.fn();
-    const result = await loadCategoryPage(load, invalidate, false, onRetry);
+    const result = await loadCategoryPage(load, false, onRetry);
     expect(result.list).toHaveLength(20);
     expect(load.mock.calls).toEqual([[false], [true]]);
-    expect(invalidate).toHaveBeenCalledTimes(1);
     expect(onRetry).toHaveBeenCalledWith("empty", 1);
   });
 
-  it("never caches a truly empty page", async () => {
+  it("gives up after two empty pages and reports both attempts", async () => {
     const load = vi.fn(async () => pageWith(0));
-    const invalidate = vi.fn();
     const onRetry = vi.fn();
-    const result = await loadCategoryPage(load, invalidate, false, onRetry);
+    const result = await loadCategoryPage(load, false, onRetry);
     expect(result.list).toHaveLength(0);
     expect(load).toHaveBeenCalledTimes(2);
-    expect(invalidate).toHaveBeenCalledTimes(2);
     expect(onRetry.mock.calls).toEqual([["empty", 1], ["empty", 2]]);
   });
 
   it("retries a thrown IPC error once before surfacing it", async () => {
     const load = vi.fn().mockRejectedValueOnce(new Error("timeout")).mockResolvedValueOnce(pageWith(20));
-    const invalidate = vi.fn();
     const onRetry = vi.fn();
-    const result = await loadCategoryPage(load, invalidate, false, onRetry);
+    const result = await loadCategoryPage(load, false, onRetry);
     expect(result.list).toHaveLength(20);
     expect(load.mock.calls).toEqual([[false], [true]]);
-    expect(invalidate).not.toHaveBeenCalled();
     expect(onRetry).toHaveBeenCalledWith("error", 1);
+  });
+
+  it("rethrows when the retry also fails", async () => {
+    const load = vi.fn().mockRejectedValue(new Error("timeout"));
+    const onRetry = vi.fn();
+    await expect(loadCategoryPage(load, false, onRetry)).rejects.toThrow("timeout");
+    expect(onRetry.mock.calls).toEqual([["error", 1], ["error", 2]]);
   });
 
   it("honors the caller's force flag on the first attempt", async () => {
     const load = vi.fn(async () => pageWith(20));
-    await loadCategoryPage(load, vi.fn(), true);
+    await loadCategoryPage(load, true);
     expect(load.mock.calls).toEqual([[true]]);
   });
 });
