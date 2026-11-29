@@ -48,6 +48,9 @@ import {
 } from "../lib/skipSegments";
 import { useAutoSkipPrompt } from "../hooks/useAutoSkipPrompt";
 
+/** 下一集预解析的触发点：播放头越过这个秒数才预取（媒体事实，不是墙钟等待）。 */
+const PRE_RESOLVE_AT_SEC = 5;
+
 interface PlayerPageProps {
   siteKey: string;
   vodId: string;
@@ -175,10 +178,24 @@ export default function PlayerPage({
   const [skipSettingsOpen, setSkipSettingsOpen] = useState(false);
   /** 控制栏「刷新」回调：ref 转发，避免它进播放内核的依赖导致实例重建。 */
   const reloadRef = useRef<(() => void) | null>(null);
+  /**
+   * 「出过画之后地址失效」的自动补救额度（长时间暂停 → 签名过期 / 上游拒绝）。
+   *
+   * 绑定在集身份上：换集 / 换源后重新计数。同一地址只自动补一次——源若再次返回
+   * 同一条陈旧地址，再补没有意义；整个会话最多两次，用完就出错误卡把控制权交还
+   * 用户（换线 / 换源始终由 UI 发起，这里只重新要同一集同一线路的地址）。
+   */
+  const staleRetryRef = useRef<{ key: string; url: string; count: number }>({
+    key: "",
+    url: "",
+    count: 0,
+  });
   reloadRef.current = () => {
     resumeMsRef.current = Math.round(
       (videoRef.current?.currentTime ?? 0) * 1000,
     );
+    // 用户主动点刷新 = 新意图：重新给自动补救额度。
+    staleRetryRef.current = { key: "", url: "", count: 0 };
     setVideoError("");
     reload();
   };
@@ -440,18 +457,37 @@ export default function PlayerPage({
   /**
    * 与详情页共用的换源候选缓存：播放页多是从详情跳转过来，缓存已就绪；
    * 从历史/收藏直接播放时这里补一次精确片名的后台检索。
+   *
+   * 预取的本意是「不打断开播」，原来的 `setTimeout 5s` 是在猜首帧什么时候出来。
+   * 改成由首帧事件（`playing`）驱动：出画了才后台检索，本身就是明确的「此刻
+   * 空闲」信号；首帧一直不来就一直不预取——那种情况下换源面板也用不上候选。
+   * video 由内核异步挂到 `playerRoot`，所以 effect 挂在就绪信号上、内部取
+   * `videoRef.current`（与 `usePlaybackHistory` 的 attachSignal 同口径）。
    */
+  const sourcesPrefetchedRef = useRef(false);
   useEffect(() => {
-    if (!vodName.trim()) {
+    sourcesPrefetchedRef.current = false;
+  }, [vodName, siteKey]);
+  useEffect(() => {
+    if (!vodName.trim() || !playerRoot) {
       return;
     }
-    const timer = window.setTimeout(
-      () => prefetchSources(vodName, sites),
-      5000,
-    );
-    return () => window.clearTimeout(timer);
+    const video = videoRef.current;
+    if (!video) {
+      return;
+    }
+    const onFirstFrame = () => {
+      if (sourcesPrefetchedRef.current) {
+        return;
+      }
+      sourcesPrefetchedRef.current = true;
+      void prefetchSources(vodName, sites);
+      video.removeEventListener("playing", onFirstFrame);
+    };
+    video.addEventListener("playing", onFirstFrame);
+    return () => video.removeEventListener("playing", onFirstFrame);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vodName, siteKey, sites.length]);
+  }, [vodName, siteKey, sites.length, playerRoot]);
 
   const ledgerInited = useRef(false);
   useEffect(() => {
@@ -515,6 +551,40 @@ export default function PlayerPage({
       const id = controller.playingEpisodeRef.current;
       invalidateEpisodePlayCache(id.siteKey, id.playFrom, id.url);
       log.info("episode play cache invalidated", { siteKey: id.siteKey, playFrom: id.playFrom });
+    },
+    onStaleAddress: () => {
+      // 只补救正在播的那一集；直播没有 playerContent，地址是频道直链，不适用。
+      const id = controller.playingEpisodeRef.current;
+      if (id.siteKey === "live" || !resolved?.proxyUrl) {
+        return false;
+      }
+      const key = `${id.siteKey}|${id.playFrom ?? ""}|${id.url}`;
+      if (staleRetryRef.current.key !== key) {
+        staleRetryRef.current = { key, url: "", count: 0 };
+      }
+      const state = staleRetryRef.current;
+      // 同一地址已经补过一次就停手：源若又给同一条旧地址，再刷只是原地打转。
+      if (state.url === resolved.proxyUrl && state.count >= 1) {
+        return false;
+      }
+      staleRetryRef.current = {
+        key,
+        url: resolved.proxyUrl,
+        count: state.count + 1,
+      };
+      log.info("stale address retry", {
+        siteKey: id.siteKey,
+        playFrom: id.playFrom,
+        attempt: staleRetryRef.current.count,
+      });
+      // 与控制栏「刷新」同一条路径：保留进度、清旧错、作废缓存、重解析并重建实例。
+      // 这里手动展开而不调 reloadRef.current——后者会重置刚写下的补救额度。
+      resumeMsRef.current = Math.round(
+        (videoRef.current?.currentTime ?? 0) * 1000,
+      );
+      setVideoError("");
+      reload();
+      return true;
     },
   });
   engineRef.current = engine;
@@ -589,10 +659,14 @@ export default function PlayerPage({
   };
 
   /**
-   * 下一集预解析：当前集稳定出画后延迟 5s，后台把下一集解析好写进按集缓存。
+   * 下一集预解析：当前集播放头推进过阈值后，后台把下一集解析好写进按集缓存。
+   *
+   * 触发条件从 `playing` 后等 5s 改成播放头推进——「已经播了几秒」是视频给的
+   * 显式事实，5 秒墙钟只是猜。暂停时播放头不动，天然不会误触发，也就不需要
+   * pause 时清定时器；拖动进度条直接越过阈值也能立刻触发（用户确实在看了）。
    */
-  const preResolveRef = useRef<{ timer: number | null; busy: boolean; gen: number }>({
-    timer: null,
+  const preResolveRef = useRef<{ done: boolean; busy: boolean; gen: number }>({
+    done: false,
     busy: false,
     gen: 0,
   });
@@ -670,32 +744,25 @@ export default function PlayerPage({
     if (!video || siteKey === "live") {
       return;
     }
-    const cancel = () => {
-      if (state.timer !== null) {
-        window.clearTimeout(state.timer);
-        state.timer = null;
+    // 新的一集 / 新地址：本集的预解析额度复位。gen 同时作废上一集在途的解析
+    // 结果（写回前比对），与 timer 版本同一份竞态保护。
+    state.done = false;
+    const onTimeUpdate = () => {
+      if (state.done || video.paused || video.ended) {
+        return;
       }
-    };
-    const arm = () => {
-      cancel();
-      state.timer = window.setTimeout(() => {
-        state.timer = null;
-        void runPreResolve();
-      }, 5000);
-    };
-    const onPlaying = () => {
-      if (!video.paused) {
-        arm();
+      // 播放头越过阈值 = 用户确实在看这一集，才值得预解析下一集。用媒体时间
+      // 而非墙钟：暂停、后台标签页、慢源缓冲都不会误触发。
+      if (video.currentTime < PRE_RESOLVE_AT_SEC) {
+        return;
       }
+      state.done = true;
+      void runPreResolve();
     };
-    const onPause = () => cancel();
-    video.addEventListener("playing", onPlaying);
-    video.addEventListener("pause", onPause);
+    video.addEventListener("timeupdate", onTimeUpdate);
     return () => {
-      cancel();
       state.gen += 1;
-      video.removeEventListener("playing", onPlaying);
-      video.removeEventListener("pause", onPause);
+      video.removeEventListener("timeupdate", onTimeUpdate);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resolved, siteKey, runPreResolve]);

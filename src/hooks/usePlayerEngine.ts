@@ -238,6 +238,15 @@ export interface UsePlayerEngineArgs {
    */
   onPlayFailed?: (cause: FailoverCause) => void;
   /**
+   * 出过画之后地址失效（连续 4xx/5xx 熔断或 fatal）时的补救机会。
+   *
+   * 返回 true = 上层已接管（重新解析地址 + 重建实例），本次不再报错误卡；
+   * 返回 false = 照旧出卡。与 `onPlayFailed` 分开：后者两条失败路径都会调
+   * （含没出画的判死），自动重解析只允许发生在「线路已经交付过画面」这一类。
+   * 身份每帧变，只走 ref，不进内核 effect 依赖。
+   */
+  onStaleAddress?: () => boolean;
+  /**
    * 本实例被另一个播放器夺用（全局唯一守卫硬停它）时回调。
    *
    * 常驻层（直播）切到点播页时组件不卸载，但 video 被摘掉 src、引擎 effect
@@ -314,6 +323,7 @@ export function usePlayerEngine({
   onSlowNotice,
   setVideoError,
   onPlayFailed,
+  onStaleAddress,
   onDisplaced,
 }: UsePlayerEngineArgs): UsePlayerEngineHandle {
   /** 控制栏「下一集」按钮的 DOM：mounted 时拿到，供禁用态同步用。 */
@@ -339,6 +349,9 @@ export function usePlayerEngine({
   /** 判死回调同理：身份每帧都变，只走 ref，不进内核 effect 依赖。 */
   const onPlayFailedRef = useRef(onPlayFailed);
   onPlayFailedRef.current = onPlayFailed;
+  /** 陈旧地址补救回调同理：身份每帧变，只走 ref，不进内核 effect 依赖。 */
+  const onStaleAddressRef = useRef(onStaleAddress);
+  onStaleAddressRef.current = onStaleAddress;
   /** 被夺用通知：身份每帧变，放 ref 不进内核 effect 依赖。 */
   const onDisplacedRef = useRef(onDisplaced);
   onDisplacedRef.current = onDisplaced;
@@ -788,6 +801,7 @@ export function usePlayerEngine({
           actor.send({ type: "FAILED", cause, detail });
         },
         invalidateAddress: () => onPlayFailedRef.current?.("hlsFatal"),
+        retryStaleAddress: () => onStaleAddressRef.current?.() ?? false,
       },
       lifecycle: {
         setTeardown: (fn: () => void) => {
@@ -1311,18 +1325,9 @@ export function usePlayerEngine({
       // 实例静默窗（见 `playerPrefsWriter`）**不在这里续**：那是新建实例的 load 窗口，换集
       // 时续窗会把用户紧随换集的音量调节也吞掉（写入器的纠正分支
       // 按存储值回写）。ArtPlayer 在 switchUrl 后恢复缓存音量/倍速的噪声，
-      // 由下面的显式重放 + swFadeIn 的 ramp 窗口负责压住与纠正。
-      const swReplay = window.setTimeout(() => {
-        if (videoRef.current !== video) {
-          return;
-        }
-        if (Math.abs(video.playbackRate - swRate) > 0.01) {
-          video.playbackRate = swRate;
-        }
-        if (!video.muted && fader.fadeDone && Math.abs(video.volume - swVolume) > 0.01) {
-          video.volume = swVolume;
-        }
-      }, 1250);
+      // 由 `await art.switchUrl` 之后的显式重放 + fader 的 ramp 窗口负责压住与
+      // 纠正——那个 await 就是「新地址 loadedmetadata 已到」的显式事件，不用
+      // 1250ms 定时器去猜第三方库什么时候写完（旧实现多这一层，纯时间驱动）。
       // 首帧前保留画面：teardown 销毁 Hls 即清 MSE 缓冲，画面立刻黑。趁缓冲
       // 还在抓当前帧当 poster。MSE blob 同源，drawImage 不会 taint；跨源 native
       // src 会抛 SecurityError——catch 住跳过，退回无海报，不阻塞换集。
@@ -1346,11 +1351,8 @@ export function usePlayerEngine({
         // 「咔」的爆音（与 hardStop 同一处理）。暂停态切换不出声，不动它。
         video.muted = true;
       }
-      // 先收上一轮的全部 disposer，再登记本轮的：swReplay 必须在
-      // disposeSwitchCycle() 之后注册，否则刚登记就被同一次 dispose 清掉，
-      // 1250ms 的倍速/音量纠正永不执行（换集后偏好被 ArtPlayer 重置）。
+      // 先收上一轮的全部 disposer，再登记本轮的。
       disposeSwitchCycle();
-      trackSwitchDisposer(() => window.clearTimeout(swReplay));
       teardownDecoders?.();
       teardownDecoders = null;
       /**

@@ -78,6 +78,14 @@ export interface DecoderHost {
      * 否则三分钟内的下一次点击会命中同一条坏地址，表现成「刚点开就失败」。
      */
     invalidateAddress: () => void;
+    /**
+     * 出过画之后地址失效时的补救：重新问源要一个地址（同一集同一线路，不换线/换源）。
+     *
+     * 返回 true 表示上层已接管（会 reload 并重建实例），本次不再报错误卡；
+     * 返回 false 则照旧出卡。只有「已经出画」才走这里——没出画就失败说明这条
+     * 线路本就可疑，仍交由状态机判死，不做自动重试。
+     */
+    retryStaleAddress?: () => boolean;
   };
   lifecycle: {
     /** 内核用它保证「先停旧解码器再挂新的」，也供卸载时兜底。 */
@@ -397,6 +405,12 @@ export function attachHlsDecoder(host: DecoderHost, url: string): void {
     if (host.session.hasPlayed()) {
       // 这一条地址作废掉，但会话与线路都不判死。
       host.session.invalidateAddress();
+      // 出过画才试「重新要地址」：长时间暂停后签名过期 / 上游连接被拒的表现就是
+      // 连续 4xx/5xx，刷新能恢复说明线路没坏、只是这一条地址陈旧。上层按「同一
+      // 地址只补一次」执行，失败仍出卡，不引入自动换线/换源。
+      if (host.session.retryStaleAddress?.()) {
+        return;
+      }
       host.ui.error(card);
       return;
     }
