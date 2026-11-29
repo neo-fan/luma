@@ -1,7 +1,7 @@
 {
   "name": "luma",
   "private": true,
-  "version": "2.3.0",
+  "version": "2.3.1",
   "appId": "app.luma",
   "productName": "Luma",
   "license": "GPL-3.0-or-later",
