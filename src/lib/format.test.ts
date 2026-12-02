@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   canFailover,
+  formatAge,
   formatDuration,
+  relativeTime,
   lineLabel,
   parseEpisodes,
   parsePlayLines,
@@ -261,5 +263,42 @@ describe("sameEpisodeName", () => {
     expect(sameEpisodeName("第4集", "第5集")).toBe(false);
     expect(sameEpisodeName("", "")).toBe(false);
     expect(sameEpisodeName(undefined, "第4集")).toBe(false);
+  });
+});
+
+describe("relativeTime / formatAge", () => {
+  const now = new Date("2026-12-02T22:00:00+08:00").getTime();
+
+  it("relativeTime 收绝对时间戳，算 now - ms", () => {
+    expect(relativeTime(now - 30_000, now)).toBe("刚刚");
+    expect(relativeTime(now - 5 * 60_000, now)).toBe("5 分钟前");
+    expect(relativeTime(now - 3 * 3_600_000, now)).toBe("3 小时前");
+    expect(relativeTime(now - 2 * 86_400_000, now)).toBe("2 天前");
+  });
+
+  it("formatAge 收时长，直接格式化,不再减一次 now", () => {
+    expect(formatAge(30_000)).toBe("刚刚");
+    expect(formatAge(5 * 60_000)).toBe("5 分钟前");
+    expect(formatAge(3 * 3_600_000)).toBe("3 小时前");
+    expect(formatAge(2 * 86_400_000)).toBe("2 天前");
+  });
+
+  it("回归：时长误传给 relativeTime 会得到荒谬天数，formatAge 不会", () => {
+    const age = 5 * 60_000;
+    const expectedWrongDays = Math.floor((now - age) / 86_400_000);
+    expect(relativeTime(age, now)).toBe(`${expectedWrongDays} 天前`);
+    expect(formatAge(age)).toBe("5 分钟前");
+  });
+
+  it("空值都返回空串", () => {
+    expect(formatAge(0)).toBe("");
+    expect(formatAge(undefined)).toBe("");
+    expect(relativeTime(0, now)).toBe("");
+  });
+
+  it("relativeTime 的 absoluteAfterDays 仍按绝对日期显示", () => {
+    expect(relativeTime(now - 2 * 86_400_000, now, { absoluteAfterDays: 1 })).toBe(
+      "2026-11-30",
+    );
   });
 });

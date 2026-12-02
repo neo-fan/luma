@@ -222,7 +222,9 @@ const cards = await cdp.eval(`document.querySelectorAll('.vod-card').length`);
 const took = ((Date.now() - started) / 1000).toFixed(1);
 assert(!!meta, "aggregate search finished", `${meta || "TIMEOUT"} in ${took}s`);
 assert(Number(cards) > 0, "search cards rendered", `${cards} cards`);
-assert(/个站点响应/.test(meta || ""), "aggregate progress reported", meta || "");
+// 状态条把「站点响应」压缩成 `27/70 站点`（2.3.1 起与命中数合并成一条），
+// 断言只认「有站点进度」这件事，不锁具体措辞。
+assert(/\d+\s*\/\s*\d+\s*站点/.test(meta || ""), "aggregate progress reported", meta || "");
 await cdp.shot("search-2-results");
 
 // 3. 点开首条结果 → 详情 → 播放

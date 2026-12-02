@@ -545,6 +545,19 @@
   font-size: var(--fs-xs);
 }
 
+.recent-searches__toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.recent-searches__toggle:hover {
+  text-decoration: underline;
+}
+
 .recent-row {
   display: flex;
   flex-wrap: wrap;

@@ -1,4 +1,5 @@
 import { FolderOpen, Search, SearchX } from "lucide-react";
+import * as Dialog from "@radix-ui/react-dialog";
 import { SHORT_UI_TICK_MS } from "../lib/constants";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
@@ -87,10 +88,14 @@ export default function SearchPage({
     `${K}hitsTruncated`,
     false,
   );
-  /** 视图偏好，跨搜索保留；不改后端返回，只影响渲染哪些卡片。 */
+  /**
+   * 视图偏好，跨搜索保留；不改后端返回，只影响渲染哪些卡片。
+   * 默认收敛到片名匹配：搜索过程中流式上屏的无关推荐不进可见列表，
+   * 用户可以关掉开关查看各站点返回的原始结果。
+   */
   const [onlyMatches, setOnlyMatches] = usePageState<boolean>(
     `${K}onlyMatches`,
-    false,
+    true,
   );
   const [failures, setFailures] = usePageState<number>(`${K}failures`, 0);
   /** 因配置规则被跳过（禁用 / 屏蔽的源）的站点数：与「失败」分开报，不混算。 */
@@ -106,6 +111,8 @@ export default function SearchPage({
     [],
   );
   const [showFailures, setShowFailures] = useState(false);
+  /** 站点响应的展示口径（与日志的 aggregateStats 同源，这里只给 UI 读）。 */
+  const [siteStats, setSiteStats] = useState({ total: 0, ok: 0 });
   const [progress, setProgress] = usePageState<string>(`${K}progress`, "");
   const [searched, setSearched] = usePageState<boolean>(`${K}searched`, false);
   const [loading, setLoading] = useState(false);
@@ -129,6 +136,8 @@ export default function SearchPage({
   const inputRef = useRef<HTMLInputElement>(null);
   /** 用户实际搜过的词，跨重启保留；与页面快照分开存。 */
   const [recent, setRecent] = useState<string[]>(() => readSearchHistory());
+  /** 最近搜索默认只铺一行，多了折叠；展开状态是临时的，不必跨页保留。 */
+  const [recentExpanded, setRecentExpanded] = useState(false);
 
   /**
    * 所有 hits 写入都走这里：先按全量算匹配数，再截断显示列表。
@@ -193,6 +202,7 @@ export default function SearchPage({
     setFailureReasons([]);
     setFailureRows([]);
     setShowFailures(false);
+    setSiteStats({ total: 0, ok: 0 });
     setHits([]);
     setMatchCount(0);
     setTotalHits(0);
@@ -236,14 +246,13 @@ export default function SearchPage({
           skipped: 0,
           tookMs: Date.now() - startedAt,
         };
+        setSiteStats({ total: 1, ok: 1 });
       } else {
         if (selectableSites.length === 0) {
           setError("请先导入一份订阅");
           return;
         }
-        setProgress(
-          `正在并发检索 ${selectableSites.length} 个站点，结果陆续返回中…`,
-        );
+        setProgress(`正在检索 ${selectableSites.length} 个站点…`);
         const names = new Map(
           selectableSites.map((item) => [item.key, item.name]),
         );
@@ -334,8 +343,14 @@ export default function SearchPage({
             );
           }
           setProgress(
-            `已响应 ${streamOk + streamFailed}/${selectableSites.length} 个站点，已出 ${streamed.length} 条结果`,
+            `已响应 ${streamOk + streamFailed}/${selectableSites.length} · 已出 ${streamed.length} 条`,
           );
+          // 流式阶段就同步站点统计：否则「有命中但还在搜」时状态条只有条数，
+          // 看不出后面还有多少站点没回（剩余的会继续补结果）。
+          setSiteStats({
+            total: selectableSites.length,
+            ok: streamOk,
+          });
         };
         // 流式订阅要在发请求前挂上：后端每完成一个站点就推一行。
         const unlisten = await api.onSearchChunk((row) => {
@@ -473,6 +488,7 @@ export default function SearchPage({
             skipped: agg.skipped ?? 0,
             tookMs: agg.tookMs ?? 0,
           };
+          setSiteStats({ total: agg.total ?? 0, ok: agg.ok ?? 0 });
         }
       }
 
@@ -678,10 +694,32 @@ export default function SearchPage({
     }
   };
 
-  const displayedMatchCount = hits.filter((hit) => hit.matchScore >= MIN_TITLE_MATCH_SCORE).length;
+  // 默认收敛到片名匹配：搜索过程中流式上屏时就只展示命中的条目，
+  // 把源站「无匹配时回退整页推荐」的无关卡片挡在可见列表之外。
+  // 关口只放在渲染层，hits 始终保留全量——用户关掉开关还能看原始结果。
   const visibleHits = onlyMatches
     ? hits.filter((hit) => hit.matchScore >= MIN_TITLE_MATCH_SCORE)
     : hits;
+
+  /**
+   * 状态条右侧的诊断统计，逐项只在有意义时出现，用 ` · ` 连接。
+   * 全部为空时不留尾巴分隔符——否则完成态会显示「12 个失败 · 」。
+   */
+  const statsLine = [
+    siteStats.total > 0 ? `${siteStats.ok}/${siteStats.total} 站点` : "",
+    // 总条数等于命中数时只报命中数，不把同一个数字说两遍。
+    hits.length > 0 && (totalHits || hits.length) !== matchCount
+      ? `共 ${totalHits || hits.length} 条`
+      : "",
+    hitsTruncated ? `仅显示前 ${hits.length} 条` : "",
+    // 失败数由右侧「查看 N 个失败源」按钮承担；少于 3 个时按钮不出现，
+    // 才在统计里提一句，避免同一个数字在相邻位置说两遍。
+    failures > 0 && failureRows.length < 3 ? `${failures} 个失败` : "",
+    skipped > 0 ? `${skipped} 个跳过` : "",
+    loading ? `已等待 ${elapsed} 秒` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <section className="page">
@@ -730,6 +768,15 @@ export default function SearchPage({
           <div className="recent-searches">
             <div className="recent-searches__head">
               <span className="recent-searches__label">最近搜索</span>
+              {recent.length > 6 ? (
+                <button
+                  type="button"
+                  className="recent-searches__toggle"
+                  onClick={() => setRecentExpanded((value) => !value)}
+                >
+                  {recentExpanded ? "收起" : `展开全部 ${recent.length}`}
+                </button>
+              ) : null}
               <IconButton
                 name="trash"
                 label="清空最近搜索"
@@ -739,7 +786,7 @@ export default function SearchPage({
               />
             </div>
             <div className="recent-row">
-              {recent.map((word) => (
+              {(recentExpanded ? recent : recent.slice(0, 6)).map((word) => (
                 <span className="recent-chip" key={word}>
                   <button
                     type="button"
@@ -791,16 +838,58 @@ export default function SearchPage({
 
         {error ? <ErrorBar message={error} /> : null}
 
-        {loading ? (
-          <>
-            {/* 进度行：真实语义是「无增量事件的等待」——不假装有百分比，
-             * 只给「已响应多少 / 已出多少 + 已等待 + 取消」，比孤立转圈可预期。 */}
-            <div className="search-progress" role="status" aria-live="polite">
-              <span className="search-progress__pulse" aria-hidden="true" />
-              <span className="search-progress__label">
-                {progress || "正在检索…"}
-              </span>
-              <span className="search-progress__meta">已等待 {elapsed} 秒</span>
+        {/* 一个状态条承载全部阶段（保留 .search-progress 供探针判 loading）：
+            骨架期给脉冲/等待/取消，有结果后同一位置换成命中数与诊断统计。
+            不再叠两层各报一遍「站点响应/结果条数」。 */}
+        {loading || searched ? (
+          <div className="search-progress" role="status" aria-live="polite">
+            {loading && matchCount === 0 ? (
+              <>
+                <span className="search-progress__pulse" aria-hidden="true" />
+                <span className="search-progress__label">
+                  {progress || "正在检索…"}
+                </span>
+                <span className="search-progress__meta">已等待 {elapsed} 秒</span>
+              </>
+            ) : (
+              <>
+                {/* 主结论：用户问的是「找到几部匹配的片」，先给这个数。 */}
+                <span className="search-progress__count">{matchCount}</span>
+                <span className="search-progress__label">部片名匹配</span>
+                {/* .result-meta 是回归探针约定的「聚合已收尾」信号（6 个探针 +
+                    2 个校验脚本读它），只在非检索中挂上；改版时别按视觉需要删掉。 */}
+                <span
+                  className={
+                    loading ? "search-progress__meta" : "search-progress__meta result-meta"
+                  }
+                >
+                  {statsLine}
+                </span>
+              </>
+            )}
+            {/* 开关常驻（骨架阶段就可见）；失败源走弹窗入口。
+                开关开着时左侧主结论已经是同一个数，标签里不再重复报一遍。 */}
+            <label className="filter-toggle">
+              <input
+                type="checkbox"
+                checked={onlyMatches}
+                onChange={(event) => setOnlyMatches(event.target.checked)}
+              />
+              只看片名匹配
+              {!onlyMatches && matchCount > 0 ? `（${matchCount} 条）` : ""}
+            </label>
+            {/* 失败源入口：一两个失败是常态，不值得在检索途中报一次；
+                ≥3 才算「源大面积不通」，此时展开才有诊断价值。 */}
+            {failureRows.length >= 3 ? (
+              <button
+                type="button"
+                className="btn btn--ghost btn--sm"
+                onClick={() => setShowFailures(true)}
+              >
+                查看 {failureRows.length} 个失败源
+              </button>
+            ) : null}
+            {loading ? (
               <button
                 type="button"
                 className="btn btn--ghost btn--sm"
@@ -808,79 +897,79 @@ export default function SearchPage({
               >
                 取消
               </button>
-            </div>
-            {/* 骨架网格只垫空窗期：流式结果陆续上屏后让位给真实卡片。
-              不用 .vod-card 类名，探针计数不受干扰。 */}
-            {hits.length === 0 ? <SearchSkeleton count={12} /> : null}
-          </>
-        ) : null}
-
-        {/* 摘要、失败源开关、只看匹配合并成一行：原来三个段落把结果网整体下推。 */}
-        {!loading && searched ? (
-          <div className="result-summary">
-            <p className="result-meta">
-              {progress ? `${progress}；` : ""}共 {totalHits || hits.length} 条结果
-              {matchCount > 0 ? `；其中 ${matchCount} 条片名匹配` : ""}
-              {hitsTruncated ? `；仅显示前 ${hits.length} 条` : ""}
-              {onlyMatches ? `；当前显示 ${visibleHits.length} 条` : ""}
-              {failures > 0 ? `；${failures} 个站点失败` : ""}
-              {skipped > 0 ? `；${skipped} 个站点按配置跳过` : ""}
-            </p>
-            {failureRows.length > 0 ? (
-              <div className="failure-panel">
-                <button
-                  type="button"
-                  className="btn btn--ghost btn--sm"
-                  aria-expanded={showFailures}
-                  onClick={() => setShowFailures((value) => !value)}
-                >
-                  {showFailures
-                    ? "收起失败源"
-                    : `查看 ${failureRows.length} 个失败源`}
-                </button>
-              </div>
-            ) : null}
-            {hits.length > 0 && displayedMatchCount > 0 && displayedMatchCount < hits.length ? (
-              <label className="filter-toggle">
-                <input
-                  type="checkbox"
-                  checked={onlyMatches}
-                  onChange={(event) => setOnlyMatches(event.target.checked)}
-                />
-                只看片名匹配（{matchCount} 条）
-              </label>
             ) : null}
           </div>
         ) : null}
 
-        {!loading && searched && showFailures && failureReasons.length > 0 ? (
-          <p className="result-meta result-meta--reason">
-            失败原因：{failureReasons.join("；")}
-          </p>
-        ) : null}
+        {/* 骨架网格只垫空窗期：流式结果陆续上屏后让位给真实卡片。
+            不用 .vod-card 类名，探针计数不受干扰。 */}
+        {loading && hits.length === 0 ? <SearchSkeleton count={12} /> : null}
 
-        {!loading && searched && showFailures && failureRows.length > 0 ? (
-          <ul className="failure-list">
-            {failureRows.map((row) => (
-              <li className="failure-item" key={row.siteKey}>
-                <span className="failure-item__name" title={row.siteKey}>
-                  {row.siteName}
-                </span>
-                <span className="failure-item__reason" title={row.detail}>
-                  {row.message}
-                </span>
-                <IconButton
-                  name="refresh"
-                  label={row.busy ? "重试中" : "重试"}
-                  size="sm"
-                  busy={row.busy}
-                  disabled={row.busy}
-                  onClick={() => void retrySite(row)}
-                />
-              </li>
-            ))}
-          </ul>
-        ) : null}
+        {/* 失败源明细走弹窗：31 个失败源内联展开会把结果网格整体下推，
+            用户看结果要来回滚动。弹窗里逐站可重试，关闭即回到原位。 */}
+        <Dialog.Root open={showFailures} onOpenChange={setShowFailures}>
+          <Dialog.Portal>
+            <Dialog.Content
+              asChild
+              className="overlay"
+              aria-label="失败源明细"
+              onMouseDown={(event) => {
+                if (event.target === event.currentTarget) {
+                  setShowFailures(false);
+                }
+              }}
+            >
+              <div className="overlay">
+                <div className="failure-dialog" role="dialog" aria-modal="true">
+                  <header className="failure-dialog__head">
+                    <div>
+                      <Dialog.Title className="failure-dialog__title">
+                        失败源（{failureRows.length}）
+                      </Dialog.Title>
+                      <Dialog.Description className="failure-dialog__desc">
+                        这些站点本次没返回结果。超时多为源站慢或不可达；配置/解析失败需要换源或改配置。
+                      </Dialog.Description>
+                    </div>
+                    <Dialog.Close asChild>
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--sm"
+                        aria-label="关闭失败源明细"
+                      >
+                        关闭
+                      </button>
+                    </Dialog.Close>
+                  </header>
+                  {failureReasons.length > 0 ? (
+                    <p className="result-meta result-meta--reason">
+                      失败原因：{failureReasons.join("；")}
+                    </p>
+                  ) : null}
+                  <ul className="failure-list">
+                    {failureRows.map((row) => (
+                      <li className="failure-item" key={row.siteKey}>
+                        <span className="failure-item__name" title={row.siteKey}>
+                          {row.siteName}
+                        </span>
+                        <span className="failure-item__reason" title={row.detail}>
+                          {row.message}
+                        </span>
+                        <IconButton
+                          name="refresh"
+                          label={row.busy ? "重试中" : "重试"}
+                          size="sm"
+                          busy={row.busy}
+                          disabled={row.busy}
+                          onClick={() => void retrySite(row)}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
 
         {!loading && searched && visibleHits.length === 0 ? (
           <Empty

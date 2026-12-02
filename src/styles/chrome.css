@@ -447,29 +447,6 @@
   font-size: var(--fs-sm);
 }
 
-/* 搜索结果摘要：进度、条数、失败源、只看匹配合并成一行。
-   原来拆成三段段落，测试串里横着三条灰字，把结果网整体往下推了两行。 */
-.result-summary {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  margin: 0 0 16px;
-}
-
-.result-summary .result-meta {
-  flex: 1 1 320px;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.result-summary .failure-panel {
-  margin: 0;
-  align-items: center;
-}
-
 /* 展开失败源后，原因归并一行弱提示，逐站明细在下面 */
 .result-meta--reason {
   margin: 0 0 10px;
@@ -477,7 +454,7 @@
   font-size: var(--fs-xs);
 }
 
-/* 聚合搜索的失败源明细：默认收起，只占一行开关，展开后逐站可重试 */
+/* 聚合搜索的失败源明细：摘要行只留一个入口，明细走弹窗，不再下推结果网格 */
 .failure-panel {
   display: flex;
   flex-direction: column;
@@ -486,15 +463,52 @@
   align-items: flex-start;
 }
 
+/* 失败源弹窗面板：复用确认弹层的视觉语言，列表区独立滚动、头尾固定。
+   宽度按内容自适应，31 个失败源也不会把结果页挤出视口。 */
+.failure-dialog {
+  width: min(560px, 100%);
+  max-height: min(80vh, 680px);
+  display: flex;
+  flex-direction: column;
+  padding: 20px 22px 18px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  background: var(--bg-soft);
+  box-shadow: var(--shadow-lg);
+  animation: panel-in var(--dur-slow) var(--ease-out);
+}
+
+.failure-dialog__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.failure-dialog__title {
+  margin: 0 0 6px;
+  font-size: var(--fs-h2);
+  font-weight: var(--fw-semibold);
+  letter-spacing: -0.01em;
+}
+
+.failure-dialog__desc {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+
 .failure-list {
   list-style: none;
-  margin: 0 0 16px;
+  margin: 0;
   padding: 0;
   width: 100%;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-height: 260px;
+  min-height: 0;
   overflow-y: auto;
 }
 
@@ -583,12 +597,9 @@
 
 /* ---------- 内容容器入场（2026-11-15 动效统一） ---------- */
 
-/* 豆瓣详情页（发现型源）与失败源明细：同一套页面级入场，消除硬出现。 */
+/* 豆瓣详情页（发现型源）：页面级入场，消除硬出现。
+   失败源明细已移至弹窗，入场动画由 .failure-dialog 的 panel-in 承担。 */
 .detail-douban-page {
-  animation: page-in var(--dur-slow) var(--ease-out) both;
-}
-
-.failure-list {
   animation: page-in var(--dur-slow) var(--ease-out) both;
 }
 

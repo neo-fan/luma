@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { ReactNode } from "react";
 import type { Navigate } from "../lib/nav";
 import { useProxiedImage } from "../hooks/useProxiedImage";
 import { useAsyncAction } from "../hooks/useAsyncAction";
@@ -21,9 +22,9 @@ import SourcePicker from "../components/SourcePicker";
 import DetailSkeleton, { LinesSkeleton } from "../components/DetailSkeleton";
 import VodMetaHero from "../components/VodMetaHero";
 import {
+  formatAge,
   formatDuration,
   lineLabel,
-  relativeTime,
   parsePlayLines,
   sameTitle,
   toVodRef,
@@ -82,6 +83,47 @@ function withKnownName(vod: VodInfo, name: string): VodInfo {
     return vod;
   }
   return { ...vod, vod_name: known };
+}
+
+/**
+ * 详情页页头：loading / error / 正常三态共用同一套骨架。
+ *
+ * 此前三态各自手写一遍 `<header>`，返回按钮出现 3 次、源名 2 次；
+ * error 态还漏了 `page-head__main`，导致计数与标题的间距跟其它态不一致。
+ * 现在左侧固定「返回 + 当前源 + 可选缓存标记」，右侧操作区由各态传入。
+ */
+function DetailHeader({
+  back,
+  siteKey,
+  siteName,
+  cacheLabel,
+  actions,
+}: {
+  back: () => void;
+  siteKey: string;
+  siteName?: string;
+  cacheLabel?: string;
+  actions?: ReactNode;
+}) {
+  return (
+    <header className="page-head">
+      <div className="page-head__main">
+        <IconButton name="back" label="返回" onClick={back} />
+        <span className="detail-source" title={siteKey}>
+          当前源：{siteName || siteKey}
+        </span>
+        {cacheLabel ? (
+          <span
+            className="page-meta"
+            title="播放列表来自本次会话的缓存，点刷新可强制重新拉取"
+          >
+            {cacheLabel}
+          </span>
+        ) : null}
+      </div>
+      {actions ? <div className="iconbar">{actions}</div> : null}
+    </header>
+  );
 }
 
 /** 详情页：影片信息 + 收藏 + 线路/剧集选择 + 手动换源。 */
@@ -725,15 +767,7 @@ export default function DetailPage({
   if (loading && !vod) {
     return (
       <section className="page">
-        <header className="page-head">
-          <div className="page-head__main">
-            <IconButton name="back" label="返回" onClick={onBack} />
-            {/* 换源瞬间就能看到新源名，不必等详情请求回来。 */}
-            <span className="detail-source" title={siteKey}>
-              当前源：{siteName || siteKey}
-            </span>
-          </div>
-        </header>
+        <DetailHeader back={onBack} siteKey={siteKey} siteName={siteName} />
         <div className="page-body">
           {/* 骨架复刻真实版式：从收藏 / 历史点进来时，等待期间就能看出
               「马上出现的是海报 + 简介 + 剧集」，而不是一片空白里转个圈。
@@ -781,10 +815,14 @@ export default function DetailPage({
       .join(" · ");
     return (
       <section className="page">
-        <header className="page-head">
-          <IconButton name="back" label="返回" onClick={onBack} />
-          <IconButton name="swap" label="换源" onClick={openSources} />
-        </header>
+        <DetailHeader
+          back={onBack}
+          siteKey={siteKey}
+          siteName={siteName}
+          actions={
+            <IconButton name="swap" label="换源" onClick={openSources} />
+          }
+        />
         <div className="page-body">
           {error ? (
             /* 页级失败：这一屏没有别的内容可留，所以错误本身就是内容。套
@@ -985,40 +1023,34 @@ export default function DetailPage({
 
   const site = sites.find((item) => item.key === siteKey);
   const cacheAge = ageCached(detailKey);
-  const cacheLabel = cacheAge === undefined ? "" : `${relativeTime(cacheAge)}缓存`;
+  // ageCached 返回的是「已经过去多久」（时长），不是写入时刻的时间戳：
+  // 必须走 formatAge，传给 relativeTime 会算出「1970 至今」的荒谬天数。
+  const cacheLabel = cacheAge === undefined ? "" : `${formatAge(cacheAge)}缓存`;
 
   return (
     <section className="page">
-      <header className="page-head">
-        <div className="page-head__main">
-          <IconButton name="back" label="返回" onClick={onBack} />
-          <span className="detail-source" title={siteKey}>
-            当前源：{siteName || siteKey}
-          </span>
-          {cacheLabel ? (
-            <span
-              className="page-meta"
-              title="播放列表来自本次会话的缓存，点刷新可强制重新拉取"
-            >
-              {cacheLabel}
-            </span>
-          ) : null}
-        </div>
-        <div className="iconbar">
-          <IconButton
-            name="swap"
-            label="换源"
-            onClick={() => setShowSources(true)}
-          />
-          <IconButton
-            name="refresh"
-            label="刷新"
-            busy={loading}
-            onClick={() => setReload((value) => value + 1)}
-            disabled={loading}
-          />
-        </div>
-      </header>
+      <DetailHeader
+        back={onBack}
+        siteKey={siteKey}
+        siteName={siteName}
+        cacheLabel={cacheLabel}
+        actions={
+          <>
+            <IconButton
+              name="swap"
+              label="换源"
+              onClick={() => setShowSources(true)}
+            />
+            <IconButton
+              name="refresh"
+              label="刷新"
+              busy={loading}
+              onClick={() => setReload((value) => value + 1)}
+              disabled={loading}
+            />
+          </>
+        }
+      />
 
       <div className="page-body">
         {recoveryNotice ? (

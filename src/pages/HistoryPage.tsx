@@ -6,6 +6,7 @@ import ConfirmDialog from "../components/ConfirmDialog";
 import Icon from "../components/Icon";
 import IconButton from "../components/IconButton";
 import PlayButton from "../components/PlayButton";
+import GoHomeButton from "../components/GoHomeButton";
 import VodCard from "../components/VodCard";
 import { api, errorMessage } from "../lib/invoke";
 import { backfillCovers, mergeMeta } from "../lib/coverBackfill";
@@ -171,15 +172,7 @@ export default function HistoryPage({ navigate }: HistoryPageProps) {
           emptyDescription="播放任意影片后，这里会记录进度，方便下次接着看。"
           emptyIcon={History}
           onRetry={() => setReload((value) => value + 1)}
-          emptyAction={
-            <button
-              type="button"
-              className="btn btn--primary"
-              onClick={() => navigate({ name: "home" })}
-            >
-              去逛逛
-            </button>
-          }
+          emptyAction={<GoHomeButton navigate={navigate} />}
         >
           <div className="vod-grid">
             {shown.map((item) => {

@@ -4,6 +4,7 @@ import { SOURCE_CACHE_TTL } from "./sourceCache";
 import type { SourceCacheOptions } from "./sourceCache";
 import type { AggregateRow } from "./sources";
 import { EMPTY_SOURCE_STATS } from "./sources";
+import { relativeTime } from "./format";
 import type { ResultPage, Site, VodInfo } from "../types/luma";
 
 const TITLE = "庆余年 第二季";
@@ -87,6 +88,18 @@ describe("sourceCache 搜索结果复用", () => {
     expect(view.stats.total).toBe(3);
     expect(fetchRows).not.toHaveBeenCalled();
     expect(cache.stats().publishes).toBe(1);
+  });
+
+  it("cachedAt 是写入时刻的绝对时间戳，交给 relativeTime 得到合理文案", () => {
+    const fixedNow = new Date("2026-11-30T21:50:00+08:00").getTime();
+    const { cache, publishSearch } = setup({ now: () => fixedNow });
+    publishSearch();
+
+    const view = cache.view(TITLE, SITES);
+    expect(view.cachedAt).toBe(fixedNow);
+    // 回归：此前这里传的是 ageMs（时长），relativeTime 会算出「1970 至今」= 20767 天。
+    expect(relativeTime(view.cachedAt, fixedNow + 5 * 60_000)).toBe("5 分钟前");
+    expect(relativeTime(view.cachedAt, fixedNow + 2 * 86_400_000)).toBe("2 天前");
   });
 
   it("归一化片名（去空格/标点）命中同一份缓存", () => {

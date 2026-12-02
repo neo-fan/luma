@@ -88,18 +88,17 @@
   justify-content: center;
   width: 100%;
   height: 100%;
-  color: var(--faint);
-  font-size: var(--fs-xs);
-  background: linear-gradient(160deg, var(--panel-raised), var(--panel-sunken));
-}
-
-/* 加载失败：用片名首字做锚点，明确区分「有片名但没图」与「源就没给图」。 */
-.vod-card__ph--failed {
   color: var(--muted);
   font-size: var(--fs-display);
   font-weight: var(--fw-medium);
   letter-spacing: 0.02em;
   background: linear-gradient(160deg, var(--panel-raised), var(--panel-sunken));
+}
+
+/* 加载失败与源站无图都走 .vod-card__ph 的首字占位；
+   保留这个类名供探针/测试区分「图挂了」这一状态。 */
+.vod-card__ph--failed {
+  color: var(--text-soft);
 }
 
 .vod-card__badge {

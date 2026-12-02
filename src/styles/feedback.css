@@ -116,13 +116,22 @@
  * 像一条被拉长的报错横幅；现在收成一行——呼吸点 + 进度文案（可截断）+
  * 已等待时间 + 取消，底部用一条发丝线与结果区分开。 */
 .search-progress {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 6px 12px;
   margin: 0 0 16px;
   padding-bottom: 14px;
   border-bottom: 1px solid var(--border);
+}
+
+/* 有结果后替代「正在检索…」的主结论数字；tabular-nums 避免流式增长时抖动。 */
+.search-progress__count {
+  font-size: var(--fs-h2);
+  font-weight: var(--fw-semibold);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
 }
 
 .search-progress__pulse {
@@ -147,6 +156,11 @@
   font-size: var(--fs-xs);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+/* 控制项靠右：左边只读状态，右边可操作，扫读时不会两者混在一起看。 */
+.search-progress .filter-toggle {
+  margin-left: auto;
 }
 
 @keyframes search-progress-pulse {

@@ -70,7 +70,12 @@ export interface SourceView {
   pending: boolean;
   /** 有可直接展示的缓存结果（点开面板 0 IPC）。 */
   cached: boolean;
-  ageMs?: number;
+  /**
+   * 最新一份结果的写入时刻（epoch ms），供 relativeTime 直接格式化。
+   * 这里必须给绝对时间戳而不是 ageMs：relativeTime(ms, now) 算的是
+   * `now - ms`，传时长会得到「1970 至今」的荒谬天数（实测 20767 天）。
+   */
+  cachedAt?: number;
 }
 
 export interface SourceCacheStats {
@@ -318,7 +323,6 @@ class MemorySourceCache implements SourceCache {
     if (!key) {
       return { ...EMPTY_VIEW, pending: false };
     }
-    const now = this.now();
     const bundles = this.fresh();
     const eligible: readonly SourceSite[] = sites;
     const merged = new Map<string, { option: SourceOption; origin: SourceOrigin; at: number }>();
@@ -386,7 +390,7 @@ class MemorySourceCache implements SourceCache {
       complete: exact || this.isComplete(key),
       pending: this.pending.has(key),
       cached: options.length > 0,
-      ageMs: baseAt > 0 ? now - baseAt : undefined,
+      cachedAt: baseAt > 0 ? baseAt : undefined,
     };
   }
 

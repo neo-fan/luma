@@ -252,7 +252,9 @@ export default function SourcePicker({
     : searched || view.cached
       ? `${backfilling ? "后台补全中 · " : ""}${originLabel}${statsLine}`
       : "输入片名后检索其它站点";
-  const cacheAge = relativeTime(view.ageMs);
+  // view.cachedAt 是绝对时间戳（epoch ms）；relativeTime 内部算 now - ms。
+  // 此前传的是 ageMs（时长），会得到「1970 至今」的 20767 天。
+  const cacheAge = relativeTime(view.cachedAt);
 
   const busy = loading || backfilling;
 

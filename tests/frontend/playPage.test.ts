@@ -44,7 +44,9 @@ describe("/player resume page", () => {
     const page = read("src/pages/PlayPage.tsx");
     expect(page).toContain('emptyTitle="还没有播放记录"');
     expect(page).toContain("emptyIcon={PlayCircle}");
-    expect(page).toContain("去逛逛");
+    // 「去逛逛」收进了共享组件，这里锁组件用法；字面量本身由组件契约保证。
+    expect(page).toContain("<GoHomeButton");
+    expect(read("src/components/GoHomeButton.tsx")).toContain("去逛逛");
     expect(page).toContain("搜索影片");
     expect(page).toContain("<AsyncBoundary");
     const css = readCss();

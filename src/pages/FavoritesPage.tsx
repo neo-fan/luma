@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import type { Navigate } from "../lib/nav";
 import AsyncBoundary from "../components/AsyncBoundary";
 import FavStar from "../components/FavStar";
+import GoHomeButton from "../components/GoHomeButton";
 import PlayButton from "../components/PlayButton";
 import VodCard from "../components/VodCard";
 import { api, errorMessage } from "../lib/invoke";
@@ -188,8 +189,10 @@ export default function FavoritesPage({ navigate }: FavoritesPageProps) {
   return (
     <section className="page">
       <header className="page-head">
-        <h1 className="page-title">收藏</h1>
-        <span className="page-meta">共 {items.length} 条</span>
+        <div className="page-head__main">
+          <h1 className="page-title">收藏</h1>
+          <span className="page-meta">共 {items.length} 条</span>
+        </div>
       </header>
       <div className="page-body">
         <AsyncBoundary
@@ -201,15 +204,7 @@ export default function FavoritesPage({ navigate }: FavoritesPageProps) {
           emptyDescription="在影片详情页点右上角的星标即可加入收藏。"
           emptyIcon={Star}
           onRetry={() => setReload((value) => value + 1)}
-          emptyAction={
-            <button
-              type="button"
-              className="btn btn--primary"
-              onClick={() => navigate({ name: "home" })}
-            >
-              去逛逛
-            </button>
-          }
+          emptyAction={<GoHomeButton navigate={navigate} />}
         >
           <div className="vod-grid">
             {items.map((item) => (

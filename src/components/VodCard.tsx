@@ -166,7 +166,11 @@ const VodCard = memo(function VodCard({
             {initial}
           </span>
         ) : (
-          <span className="vod-card__ph">{pic?.trim() ? "无封面" : ""}</span>
+          // 源站没给封面：也用片名首字占位，和「加载失败」统一视觉语言。
+          // 空灰块读不出是哪部片，首字至少是个可辨识的锚点。
+          <span className="vod-card__ph" aria-hidden="true">
+            {initial}
+          </span>
         )}
         {remarks ? <span className="vod-card__badge">{remarks}</span> : null}
         {resolution ? <span className="vod-card__res">{resolution}</span> : null}

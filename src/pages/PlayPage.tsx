@@ -15,6 +15,7 @@ import { useEffect, useState } from "react";
 import { PlayCircle } from "lucide-react";
 import AsyncBoundary from "../components/AsyncBoundary";
 import VodCard from "../components/VodCard";
+import GoHomeButton from "../components/GoHomeButton";
 import Icon from "../components/Icon";
 import { useAppStore } from "../stores/appStore";
 import { api, errorMessage } from "../lib/invoke";
@@ -181,13 +182,7 @@ export default function PlayPage({ navigate }: PlayPageProps) {
           onRetry={() => setReload((value) => value + 1)}
           emptyAction={
             <div className="resume-actions">
-              <button
-                type="button"
-                className="btn btn--primary"
-                onClick={() => navigate({ name: "home" })}
-              >
-                去逛逛
-              </button>
+              <GoHomeButton navigate={navigate} />
               <button
                 type="button"
                 className="btn"

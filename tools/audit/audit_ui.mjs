@@ -221,7 +221,8 @@ let searchState = null;
 for (let i = 0; i < 45; i++) {
   await sleep(2000);
   searchState = await ev(`({
-    loading: !!document.querySelector('.search-progress'),
+    // 状态条收尾后仍在（承载命中数与统计），检索中的判定改看「已等待」字样。
+    loading: !!(document.querySelector('.search-progress')?.textContent || '').includes('已等待'),
     cards: document.querySelectorAll('.vod-card').length,
     meta: (document.querySelector('.result-meta')?.textContent||'').slice(0,200),
     failRows: document.querySelectorAll('.failure-item').length

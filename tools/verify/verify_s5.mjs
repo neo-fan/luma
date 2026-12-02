@@ -159,7 +159,7 @@ const searchMeta = await WAIT(
   `document.querySelector('.result-meta')?.textContent || ''`,
   60000,
 );
-ok("命令面板端到端发起搜索", searchItem && String(searchMeta).includes("条结果"));
+ok("命令面板端到端发起搜索", searchItem && String(searchMeta).includes("站点"));
 await sleep(2000);
 
 // 点搜索结果第一张卡进详情

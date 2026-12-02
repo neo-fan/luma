@@ -147,6 +147,20 @@ export interface RelativeTimeOptions {
   absoluteAfterDays?: number;
 }
 
+/** 已过去的毫秒数 → 相对时间文案。两个入口（时间戳 / 时长）共用这一段。 */
+function formatElapsed(diff: number): string {
+  if (diff < 60_000) {
+    return "刚刚";
+  }
+  if (diff < 3_600_000) {
+    return `${Math.floor(diff / 60_000)} 分钟前`;
+  }
+  if (diff < 86_400_000) {
+    return `${Math.floor(diff / 3_600_000)} 小时前`;
+  }
+  return `${Math.floor(diff / 86_400_000)} 天前`;
+}
+
 /** 毫秒时间戳 → 「刚刚 / N 分钟前 / N 小时前 / N 天前」。 */
 export function relativeTime(
   ms: number | null | undefined,
@@ -157,23 +171,28 @@ export function relativeTime(
     return options.empty ?? "";
   }
   const diff = Math.max(0, now - ms);
-  if (diff < 60_000) {
-    return "刚刚";
-  }
-  if (diff < 3_600_000) {
-    return `${Math.floor(diff / 60_000)} 分钟前`;
-  }
-  if (diff < 86_400_000) {
-    return `${Math.floor(diff / 3_600_000)} 小时前`;
-  }
-  const days = Math.floor(diff / 86_400_000);
   const cutoff = options.absoluteAfterDays;
-  if (cutoff !== undefined && days >= cutoff) {
+  if (cutoff !== undefined && diff >= cutoff * 86_400_000) {
     const date = new Date(ms);
     const pad = (value: number) => String(value).padStart(2, "0");
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
   }
-  return `${days} 天前`;
+  return formatElapsed(diff);
+}
+
+/**
+ * 已经过去的毫秒数（时长）→ 相对时间文案。
+ *
+ * 与 relativeTime 的区别只在入参语义：relativeTime 收**绝对时间戳**（算 now - ms），
+ * formatAge 收**时长**（如 `Date.now() - storedAt`）。此前把时长误传给 relativeTime
+ * 会得到「1970 年至今」的荒谬天数（实测 20767 天）。两个入口共用 formatElapsed，
+ * 文案口径不会漂移；时长这里不提供「绝对日期」选项——只有时间戳才能还原日期。
+ */
+export function formatAge(ms: number | null | undefined): string {
+  if (!ms || ms <= 0) {
+    return "";
+  }
+  return formatElapsed(ms);
 }
 
 /** 毫秒 → `mm:ss` 或 `h:mm:ss`。 */
