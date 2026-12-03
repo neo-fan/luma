@@ -3,9 +3,15 @@ import ConfirmDialog from "../ConfirmDialog";
 import ErrorBar from "../ErrorBar";
 import { api, errorMessage } from "../../lib/invoke";
 import { log } from "../../lib/logger";
+import {
+  channelLabel,
+  mergeProgress,
+  percentOf,
+  type ProgressView,
+} from "../../lib/updateProgress";
 import { readUpdatePrefs, writeUpdatePrefs } from "../../lib/updatePrefs";
 import { APP_VERSION, IS_DEV_BUILD, formatVersion } from "../../lib/version";
-import type { UpdateInfo, UpdateProgress } from "../../types/luma";
+import type { UpdateInfo } from "../../types/luma";
 import { formatBytes } from "./settingsShared";
 
 /** 更新阶段：idle → checking/downloading → ready → installing（应用即将退出）。 */
@@ -21,7 +27,9 @@ type Phase = "idle" | "checking" | "downloading" | "ready" | "installing";
 export default function UpdateSection() {
   const [info, setInfo] = useState<UpdateInfo | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
-  const [progress, setProgress] = useState<UpdateProgress | null>(null);
+  // 进度存成「合并后的视图」：同一通道内单调不减，换通道才允许重置，
+  // 重置那一帧用 rewound 标记，界面直接落位而不是从高位滑回 0。
+  const [view, setView] = useState<ProgressView | null>(null);
   const [installer, setInstaller] = useState("");
   const [tip, setTip] = useState("");
   const [error, setError] = useState("");
@@ -33,7 +41,7 @@ export default function UpdateSection() {
     let alive = true;
     let off: (() => void) | undefined;
     void api
-      .onUpdateProgress((next) => setProgress(next))
+      .onUpdateProgress((next) => setView((prev) => mergeProgress(prev, next)))
       .then((unlisten) => {
         if (alive) {
           off = unlisten;
@@ -100,7 +108,9 @@ export default function UpdateSection() {
     setPhase("downloading");
     setError("");
     setTip("");
-    setProgress({ downloaded: 0, total: info?.size ?? 0 });
+    // 不先造一个 0%：第一条进度事件到达前显示「正在连接更新服务器」，
+    // 比特意画一根空条再让它突然跳到 30% 更像实话。
+    setView(null);
     try {
       const path = await api.updateDownload();
       setInstaller(path);
@@ -147,17 +157,15 @@ export default function UpdateSection() {
     }
   };
 
-  const percent =
-    progress && progress.total > 0
-      ? Math.min(100, Math.round((progress.downloaded / progress.total) * 100))
-      : 0;
+  const progress = view?.progress ?? null;
+  const percent = percentOf(progress);
 
   const statusText =
     phase === "checking"
       ? "正在检查更新…"
       : phase === "downloading"
         ? progress
-          ? `正在下载更新 · ${percent}%`
+          ? "正在下载更新"
           : "正在连接更新服务器…"
         : phase === "installing"
           ? "正在启动安装程序，稍后会自动重新打开…"
@@ -265,9 +273,23 @@ export default function UpdateSection() {
         </div>
       ) : null}
 
+      {/* 换通道不是异常：第一条通道中途断流，后端会带着已下字节去下一条续传。
+          必须把「第几次尝试、走的哪条通道、是续传还是重下」说出来，否则用户
+          看到的只是一根莫名其妙的进度条。 */}
+      {phase === "downloading" && progress && progress.attempt > 1 ? (
+        <p className="update-retry">
+          第 {progress.attempt}/{progress.attempts} 次尝试 · {channelLabel(progress.source)}
+          {progress.resumed
+            ? `，已从 ${formatBytes(progress.downloaded)} 续传`
+            : "，从头下载"}
+        </p>
+      ) : null}
+
       {phase === "downloading" ? (
         <div
-          className="update-progress"
+          className={
+            view?.rewound ? "update-progress update-progress--rewound" : "update-progress"
+          }
           role="progressbar"
           aria-valuemin={0}
           aria-valuemax={100}

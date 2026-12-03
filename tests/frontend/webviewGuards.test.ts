@@ -51,4 +51,38 @@ describe("webview guards", () => {
     expect(css).toContain(".detail-content,");
     expect(css).toContain("user-select: text;");
   });
+
+  /**
+   * 方向键在播放页是媒体键（ArtPlayer 的快进 / 音量），不该把「鼠标点过的
+   * 按钮」升级成键盘焦点环：点侧栏「播放」进播放页后按 ←/→，那个图标会被
+   * `:focus-visible` 的启发式点亮。修法只能在聚焦那一刻记「焦点是鼠标给的」，
+   * 因为按键时 `:focus-visible` 已经翻成 true 了（实测），事后再问分不出来。
+   */
+  it("drops pointer-left focus on arrow keys", () => {
+    const guards = read("../../src/lib/webviewGuards.ts");
+    expect(guards).toContain('new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"])');
+    // 只动指针给的焦点：键盘焦点（Tab / 程序化）必须保住
+    expect(guards).toContain("pointerFocused.has(active)");
+    expect(guards).toContain("pointerFocused.add(target)");
+    expect(guards).toContain("pointerFocused.delete(active)");
+    expect(guards).toContain("active.blur()");
+    // 焦点归属要在指针按压期间记录，并在装机时挂上
+    expect(guards).toContain("pointerPressed = true;");
+    expect(guards).toContain('window.addEventListener("pointerdown", onPointerDown, true)');
+    expect(guards).toContain('window.addEventListener("focusin", onFocusIn, true)');
+    // 自己用方向键的控件与弹层焦点陷阱要豁免
+    for (const marker of [
+      "[aria-haspopup]",
+      "[role='combobox']",
+      "[role='tab']",
+      "[role='dialog']",
+      "[cmdk-root]",
+    ]) {
+      expect(guards).toContain(marker);
+    }
+    // 清理必须先于拦截判定：Alt+← 被拦时也要先清掉残留焦点
+    const cleanAt = requireAnchor(guards, "dropStalePointerFocus(event);", "cleanup call");
+    const blockAt = requireAnchor(guards, "if (!isBlocked(event))", "blocked check");
+    expect(cleanAt).toBeLessThan(blockAt);
+  });
 });

@@ -134,7 +134,7 @@ const RETRY_DELAYS_MS = [800, 1_600, 3_200, 6_400] as const;
 const HARD_STATUS_RETRIES = 1;
 
 /**
- * 连续几次明确 HTTP 错误就停手报错。
+ * 连续几次明确 HTTP 错误就停手报错（**仅限还没出画的会话**）。
  *
  * hls.js 自己的分片重试是**指数退避**（1/2/4/8s，约 15s 才报 fatal）；等它走完，
  * 用户要在转圈里坐 15s 以上（2026-11-28 死链模拟：26s 仍只有转圈）。连续 3 次说明
@@ -142,6 +142,11 @@ const HARD_STATUS_RETRIES = 1;
  *
  * 阈值取 3 而不是 1：偶发 504（CDN 边缘抖一下）只出现一次、下次就好——模拟里
  * 「每片首次 504、第二次成功」的源在阈值 3 下完整播完。
+ *
+ * 已出画后这条捷径必须让位：分片偶发 404 时画面还在走、缓冲条还是满的，此时
+ * stopLoad() 制造的是本不存在的中断（2026-12-03 现场：3×404 熔断后 9s 源自己
+ * 恢复，错误卡却盖在正播的画面上）。出过画就交给 hls.js 按退避重试，真死了它
+ * 会报 fatal，仍由既有 fatal 分支报错——有界，且有兜底。
  */
 const HARD_STATUS_RUN_LIMIT = 3;
 
@@ -419,6 +424,10 @@ export function attachHlsDecoder(host: DecoderHost, url: string): void {
   /**
    * 连续 HTTP 错误熔断。返回 true 表示已经接管（停流 + 报错），调用方不要再走
    * fatal 分支；连续次数没到则返回 false，让 hls.js 照常重试。
+   *
+   * 已出画的会话不熔断：错误卡会盖在还在播的画面上，与用户看到的事实相反。
+   * 交给 hls.js 自己的退避重试；真死了它会报 fatal，由下方 fatal 分支按既有
+   * 「出过画只报错、不自动换线」的口径处理。
    */
   const countHardStatus = (data: HlsErrorView): boolean => {
     if (gaveUp) {
@@ -430,6 +439,10 @@ export function attachHlsDecoder(host: DecoderHost, url: string): void {
     }
     hardStatusRun += 1;
     if (hardStatusRun < HARD_STATUS_RUN_LIMIT) {
+      return false;
+    }
+    // 已出画：缓冲与时钟都在走，偶发 4xx 不该停流。让 hls.js 跳到下一个分片。
+    if (host.session.hasPlayed()) {
       return false;
     }
     gaveUp = true;

@@ -531,6 +531,14 @@ export interface UpdateInfo {
 export interface UpdateProgress {
   downloaded: number;
   total: number;
+  /** 第几次通道尝试，从 1 开始；换通道会 +1。 */
+  attempt: number;
+  /** 这次下载一共准备了几条通道。 */
+  attempts: number;
+  /** 当前尝试走的通道；空串 = 直连 GitHub。 */
+  source: string;
+  /** 是否接着上一段已落盘的字节续传。 */
+  resumed: boolean;
 }
 
 /** 一个本机目录的占用（设置页「存储与清理」）。 */

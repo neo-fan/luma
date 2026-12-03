@@ -644,6 +644,19 @@
   transition: width 0.18s linear;
 }
 
+/* 通道不支持续传、只能从 0 重下时才走这个类：别让条子从 87% 平滑滑回 0，
+   那一段倒退动画看起来就是「进度条在乱跳」。 */
+.update-progress--rewound .update-progress__bar {
+  transition: none;
+}
+
+/* 换通道说明：进度条上方一行小字，解释第几次尝试、走的哪条通道、续传还是重下。 */
+.update-retry {
+  margin: 0 0 6px;
+  color: var(--faint);
+  font-size: var(--fs-2xs);
+}
+
 .update-progress__text {
   position: absolute;
   inset: 0;
