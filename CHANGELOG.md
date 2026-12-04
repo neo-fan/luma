@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [2.3.4] - 2026-12-04
+
 ### 变更
 
 - **支持 FongMi 新版 class-based JS 源**（`import {Spider} from "catvod"` + `export default class X extends Spider`）。此前只认旧式 `__jsEvalReturn` / `__JS_SPIDER__`，社区新源一律加载失败。

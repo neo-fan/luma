@@ -1,6 +1,6 @@
 [package]
 name = "luma"
-version = "2.3.3"
+version = "2.3.4"
 license = "GPL-3.0-or-later"
 description = "Luma - config-compatible desktop player framework"
 edition = "2021"
