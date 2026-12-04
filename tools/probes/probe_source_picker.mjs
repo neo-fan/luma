@@ -145,6 +145,10 @@ const page = await waitForPage();
 const cdp = new Cdp(page.webSocketDebuggerUrl);
 console.log(`target: ${page.url}`);
 
+// 「只看片名匹配」是落盘偏好，下面要验「缺省时默认勾选」必须先清掉用户选择；
+// 探针结束时按原值恢复，不能替用户把偏好改掉。
+let savedOnlyMatch = null;
+
 try {
   await cdp.send("Runtime.enable");
   await cdp.send("Page.enable");
@@ -160,6 +164,10 @@ try {
     "sidebar has 首页 / 搜索",
     JSON.stringify(nav),
   );
+  savedOnlyMatch = await cdp.eval(
+    `localStorage.getItem('luma:source-picker:only-match:v1')`,
+  );
+  await cdp.eval(`localStorage.removeItem('luma:source-picker:only-match:v1'); 'RESET'`);
   const openSearch = await cdp.eval(CLICK("搜索", ".nav__item"));
   assert(openSearch === "CLICKED", "open search page via sidebar", openSearch);
   const searchBarReady = await cdp.eval(
@@ -462,6 +470,13 @@ try {
   console.log(`[diag] exceptions: ${cdp.errors.slice(0, 5).join(" | ").slice(0, 1200)}`);
   failures += 1;
 }
+
+// 恢复用户原本的偏好：中途的取消/重新勾选只为验 DOM 行为。
+await cdp.eval(
+  savedOnlyMatch === null
+    ? `localStorage.removeItem('luma:source-picker:only-match:v1'); 'RESTORED'`
+    : `localStorage.setItem('luma:source-picker:only-match:v1', ${JSON.stringify(savedOnlyMatch)}); 'RESTORED'`,
+);
 
 // 8. 未捕获页面异常为 0。
 assert(cdp.errors.length === 0, "no uncaught page exceptions", cdp.errors.slice(0, 3).join(" | ").slice(0, 600));

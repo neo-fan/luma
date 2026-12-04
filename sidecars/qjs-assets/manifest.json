@@ -61,5 +61,19 @@
     "bytes": 67385,
     "sha256": "09e5fb139b58b5ae48abdc1051fa0443bdfbcfdae4faf161dae6f6300bec39ed",
     "usage": "drpy2 引擎本体（离线兜底）：站点 api 远程取不到或返回非脚本时回落到此副本；它自身的 8 个 import 全部命中本地 BUNDLED"
+  },
+  {
+    "upstream": "catvod.js (Luma 自研薄封装，非上游抓取)",
+    "local": "catvod.js",
+    "bytes": 9481,
+    "sha256": "19b91319b25cf72ca6e972a0d3013ce09986889f8f21f6c24bb40e56b86d0c2e",
+    "usage": "FongMi class-based Spider 基类：export { Spider }，无参构造 + init(extend)；net 暴露 req/json/batch/map/sleep/cached 等上游方法面，local 带 fallback 与 JSON 往返，page() 按上游语义切片；经 catvod:host 虚拟模块取 siteKey / 反代端口"
+  },
+  {
+    "upstream": "catvod-host.js (Luma 自研薄封装，非上游抓取)",
+    "local": "catvod-host.js",
+    "bytes": 1166,
+    "sha256": "ccfaf64dfa72bf0eac95a05d0a867f072fcc7f82ce5d0f43c49be5639bcbf999",
+    "usage": "catvod:host 虚拟模块的实体：从 globalThis 读 install_host 注入的 siteKey / 反代端口，提供 proxyUrl / danmakuUrl / attach"
   }
 ]

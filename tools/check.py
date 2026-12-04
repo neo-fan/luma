@@ -90,6 +90,9 @@ def checks(full: bool, quick: bool, ci: bool = False, artifacts: bool = False) -
             # Requires a prebuilt qjs-runner; it never builds implicitly. Missing
             # binary is now a failure, not a silent N/A.
             ("qjs engine", [py, "tests/offline/qjs_engine_check.py"]),
+            # 真实 class-based 源的 API 面（net.req / URL / page / cheerio 命名
+            # 导入）。loopback 桩服务，不访问外网；同样要求预构建的 qjs-runner。
+            ("qjs class surface", [py, "tests/offline/qjs_class_surface.py"]),
         ]
     items += [
         ("python syntax", [py, "-c", SYNTAX_SNIPPET]),

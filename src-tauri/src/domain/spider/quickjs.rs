@@ -490,7 +490,7 @@ impl SpiderRuntime for QuickJsRuntime {
         {
             retire_runner(&runner).await;
         }
-        outcome
+        outcome.map(|value| normalize_detail_items(method, value))
     }
 
     async fn health(&self) -> Result<(), AppError> {
@@ -521,6 +521,30 @@ impl SpiderRuntime for QuickJsRuntime {
             .invoke(site, SpiderMethod::Proxy, &[json!(params)], timeout)
             .await?;
         proxy_payload_from_js(&value)
+    }
+}
+
+/// `detailContent` 是全套方法里唯一契约为**数组**的（`VodInfo[]`）：
+/// `src/lib/invoke.ts::detail` 直接读 `list.length` / `list[0]`。
+///
+/// 但 TVBox / FongMi / drpy2 的脚本一律返回信封 `{ list: [...] }`，而 sidecar
+/// 是原样透传的（`docs/js-support.md` §8）。少了这一步，详情页拿到的是普通
+/// 对象、`list.length` 为 undefined，于是被判成「空详情」——UI 日志里表现为
+/// `detail empty / reason=empty list`，接着按片名回查、跨源兜底全落空，用户
+/// 看到的就是「拿不到详情、没有线路」。
+///
+/// CMS 侧早有等价处理（`cms_parse::normalize_spider_result`），QuickJS 侧没有，
+/// 这里补上。只动 `detailContent`：home/category/search 的信封要保留，前端正是
+/// 从对象里读 `list` 和 FongMi `page()` 给的 `page/pagecount`。
+fn normalize_detail_items(method: SpiderMethod, value: Value) -> Value {
+    if method != SpiderMethod::DetailContent {
+        return value;
+    }
+    match value.get("list").and_then(Value::as_array) {
+        Some(items) => Value::Array(items.clone()),
+        // 已经是数组、或返回了不带 list 的对象（含 null/字符串）都原样交给
+        // 上层：让「确实没有详情」保持为空，别在这里伪造条目。
+        None => value,
     }
 }
 
@@ -584,6 +608,33 @@ pub fn runner_path() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 详情信封必须在这一层拆成数组，否则前端 `detail()` 读 `list.length`
+    /// 拿到 undefined、把有内容的详情当成空列表（用户侧表现是「拿不到详情、
+    /// 没有线路」）。分页类方法则必须保留信封，前端要靠 `list` 和 `page`/
+    /// `pagecount` 一起用。
+    #[test]
+    fn detail_envelope_is_unwrapped_but_pages_keep_theirs() {
+        let detail = json!({ "list": [{ "vod_id": "86370", "vod_name": "One" }] });
+        let unwrapped = normalize_detail_items(SpiderMethod::DetailContent, detail);
+        assert!(unwrapped.is_array());
+        assert_eq!(unwrapped[0]["vod_id"], "86370");
+
+        // 已经是数组：原样返回（部分源直接 `return [...]`）。
+        let bare = json!([{ "vod_id": "1" }]);
+        assert_eq!(normalize_detail_items(SpiderMethod::DetailContent, bare.clone()), bare);
+
+        // 确实没有详情：保持为空，不伪造条目。
+        let empty = json!({ "list": [] });
+        assert_eq!(normalize_detail_items(SpiderMethod::DetailContent, empty), json!([]));
+        let nothing = json!(null);
+        assert_eq!(normalize_detail_items(SpiderMethod::DetailContent, nothing), json!(null));
+
+        // 分页方法保留信封：`page()` 的 page/pagecount 就在这个对象里。
+        let page = json!({ "list": [{ "vod_id": "1" }], "page": 2, "pagecount": 5 });
+        assert_eq!(normalize_detail_items(SpiderMethod::CategoryContent, page.clone()), page);
+        assert_eq!(normalize_detail_items(SpiderMethod::SearchContent, page.clone()), page);
+    }
 
     #[test]
     fn runner_path_is_resolvable_or_reported() {

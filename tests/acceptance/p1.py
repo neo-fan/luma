@@ -647,6 +647,64 @@ def qjs_bundled_engine_phase() -> None:
     )
 
 
+def qjs_class_spider_phase() -> None:
+    """FongMi class-based Spider: `export default class extends Spider`.
+
+    The runner must load `catvod` / `catvod:host` virtual modules, instantiate
+    the class with no args, call init(ext) once, and read siteKey / proxyUrl
+    from host globals — the contract a real new-style class source relies on.
+    """
+    binary = qjs_binary()
+    if binary is None:
+        record("T-16 qjs", "class-based spider", "SKIP", "build qjs-runner first")
+        return
+    source = (
+        "import { Spider } from 'catvod';\n"
+        "export default class extends Spider {\n"
+        "  init(extend) { this.ext = extend; }\n"
+        "  homeContent(filter) { return { class: [{ type_name: this.siteKey + '|' + this.ext + '|' + filter,\n"
+        "    type_url: this.proxyUrl({ from: 'vod' }), bound: this.tag() }] }; }\n"
+        "  tag() { return 'ok'; }\n"
+        "}\n"
+    )
+    payload = json.dumps(
+        {
+            "id": 1,
+            "source": source,
+            "method": "homeContent",
+            "args": ["FLT"],
+            "ext": "EXT-CLS",
+            "api": "https://x/cls.js",
+            "site_key": "clsite",
+            "proxy_port": 9978,
+            "assets_dir": str(ROOT / "sidecars" / "qjs-assets"),
+            "timeout_ms": 20000,
+        }
+    )
+    proc = subprocess.run(
+        [str(binary)],
+        input=(payload + "\n").encode("utf-8"),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        timeout=60,
+    )
+    try:
+        frame = json.loads(proc.stdout.decode("utf-8").strip().splitlines()[0])
+        item = frame["result"]["class"][0]
+    except Exception:  # noqa: BLE001
+        record("T-16 qjs", "class-based spider", "FAIL", proc.stdout.decode("utf-8", "replace")[:120])
+        return
+    check(
+        frame.get("ok") is True
+        and item.get("type_name") == "clsite|EXT-CLS|FLT"
+        and str(item.get("type_url", "")).startswith("http://127.0.0.1:9978/proxy?do=js")
+        and item.get("bound") == "ok",
+        "T-16 qjs",
+        "class-based spider",
+        f"class={json.dumps(item, ensure_ascii=False)[:160]}",
+    )
+
+
 def app_phase_simple() -> None:
     if not cdp_page():
         for name in [
@@ -691,6 +749,7 @@ def main() -> int:
     qjs_phase()
     qjs_env_phase()
     qjs_bundled_engine_phase()
+    qjs_class_spider_phase()
     if not args.adapter:
         app_phase_simple()
 

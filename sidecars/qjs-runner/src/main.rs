@@ -594,6 +594,69 @@ const HOST_JS: &str = r#"(function () {
     globalThis.URLSearchParams = USP;
   }
 
+  // -- URL -------------------------------------------------------------------
+  // rquickjs ships no WHATWG URL. FongMi class-based sources do
+  // `new URL(url).origin` (9anime.js playerContent) and `new URL(path, base)`;
+  // without it the whole play path dies with "URL is not defined". Implement
+  // the subset real spiders touch: parse, origin/host/hostname/port/pathname/
+  // search/hash, searchParams, toString/href, and relative resolution.
+  if (typeof globalThis.URL === 'undefined') {
+    var URL_RE = /^([a-zA-Z][a-zA-Z0-9+.\-]*:)(?:\/\/([^\/?#]*))?([^?#]*)(\?[^#]*)?(#[\s\S]*)?$/;
+    function LumaURL(input, base) {
+      if (!(this instanceof LumaURL)) {
+        throw new TypeError("Failed to construct 'URL': Please use the 'new' operator");
+      }
+      var s = String(input == null ? '' : input), bm = null;
+      var absolute = /^[a-zA-Z][a-zA-Z0-9+.\-]*:/.test(s);
+      if (base != null) bm = URL_RE.exec(String(base));
+      if (!absolute && bm) {
+        var b1 = bm[1], b2 = bm[2] || '', b3 = bm[3] || '', b4 = bm[4] || '', b5 = bm[5] || '';
+        if (s.slice(0, 2) === '//') s = b1 + s;
+        else if (s.charAt(0) === '/') s = b1 + '//' + b2 + s;
+        else if (s.charAt(0) === '?') s = b1 + '//' + b2 + b3 + s;
+        else if (s.charAt(0) === '#') s = b1 + '//' + b2 + b3 + b4 + s;
+        else s = b1 + '//' + b2 + b3.replace(/[^\/]*$/, '') + s;
+      }
+      var m = URL_RE.exec(s);
+      if (!m) throw new TypeError('Invalid URL: ' + s);
+      this.protocol = m[1];
+      this.host = m[2] || '';
+      this.pathname = m[3] || '';
+      this.search = m[4] || '';
+      this.hash = m[5] || '';
+      var host = this.host, port = '', cut = host.lastIndexOf(':');
+      if (cut >= 0 && host.indexOf(']') < cut) {
+        port = host.slice(cut + 1);
+        host = host.slice(0, cut);
+      }
+      this.hostname = host;
+      this.port = port;
+      this.origin = (this.protocol === 'http:' || this.protocol === 'https:') && this.host
+        ? this.protocol + '//' + this.host
+        : 'null';
+      this.searchParams = new globalThis.URLSearchParams(this.search.replace(/^\?/, ''));
+    }
+    LumaURL.prototype.toString = function () {
+      return this.protocol + (this.host ? '//' + this.host : '')
+        + this.pathname + this.search + this.hash;
+    };
+    Object.defineProperty(LumaURL.prototype, 'href', {
+      get: function () { return this.toString(); },
+      set: function (value) {
+        var u = new LumaURL(value);
+        this.protocol = u.protocol; this.host = u.host; this.pathname = u.pathname;
+        this.search = u.search; this.hash = u.hash;
+        this.hostname = u.hostname; this.port = u.port; this.origin = u.origin;
+        this.searchParams = u.searchParams;
+      }
+    });
+    LumaURL.prototype.toJSON = function () { return this.toString(); };
+    LumaURL.canParse = function (input, base) {
+      try { new LumaURL(input, base); return true; } catch (e) { return false; }
+    };
+    globalThis.URL = LumaURL;
+  }
+
   // Timer shims: sources await `sleep` helpers before retries. There is no
   // event loop in a single request, so run the callback as a microtask —
   // ordering is preserved and the delay collapses to zero.
@@ -725,6 +788,9 @@ fn install_host(ctx: &Ctx<'_>, request: &Request) -> Result<(), JsError> {
         },
     )?;
     globals.set("__luma_api", request.api.clone())?;
+    // class-based 源的 `catvod:host` 虚拟模块要用真实反代端口拼 proxyUrl；
+    // 端口为通道固定值（绑定失败即启动中止），不会指向另一个实例。
+    globals.set("__luma_proxy_port", request.proxy_port)?;
     // `md5X` is a host helper in FongMi. Use the md-5 crate instead of
     // evaluating the 204 KB crypto-js UMD bundle for every call.
     globals.set(
@@ -788,6 +854,20 @@ fn basename(path: &str) -> String {
 /// `./template.js` and `./lib/crypto-js.js` resolve locally instead of 404.
 fn normalize_module(base: &str, name: &str, api: &str) -> String {
     let n = name.trim();
+    // `catvod` / `catvod:host` are virtual specifiers from FongMi class-based
+    // sources. Intercept them before the basename path: `catvod` has no .js
+    // suffix (would read a non-existent `js/lib/catvod`), and `catvod:host`
+    // would be mis-parsed by Url::join as the `catvod:` scheme and turned into
+    // a dead `net:` fetch. Map the base class to our bundled thin shim.
+    if n == "catvod" {
+        return "asset:catvod.js".to_string();
+    }
+    if n == "catvod:host" {
+        // Static shim (siteKey / port are read from globals injected by
+        // install_host), so it is shipped as a JS resource like every other
+        // bundled lib rather than embedded as JS-in-Rust.
+        return "asset:catvod-host.js".to_string();
+    }
     if n.starts_with("assets://") || n.starts_with("asset:") {
         return format!("asset:{}", basename(n));
     }
@@ -904,7 +984,18 @@ const BOOTSTRAP_JS: &str = r#"(function () {
     if (x && (typeof x === 'object' || typeof x === 'function') && cands.indexOf(x) < 0) cands.push(x);
   }
   if (mod) {
-    if (mod.default && typeof mod.default !== 'function') add(mod.default);
+    // FongMi class-based: `export default class X extends Spider`. A class is a
+    // function, so the old `!== 'function'` guard skipped it entirely. Detect
+    // the marker inherited from our catvod.js Spider (not method names — that
+    // would mis-fire on drpy2's plain function exports), then instantiate with
+    // NO arguments: FongMi does `new entry.default()` and calls init(ext)
+    // separately, which the loop below already does for every candidate.
+    var d = mod.default;
+    if (d && typeof d === 'function' && d.prototype && d.prototype.__luma_catvod_spider === true) {
+      try { add(new d()); } catch (e) { console.error('Spider ctor: ' + e); }
+    } else if (d && typeof d !== 'function') {
+      add(d);
+    }
     if (typeof mod.__jsEvalReturn === 'function') { try { add(mod.__jsEvalReturn()); } catch (e) {} }
     add(mod);
   }
@@ -942,8 +1033,17 @@ const CALL_JS: &str = r#"(async function () {
   }
   if (!fn) throw new Error('method ' + TARGET + ' missing');
   var a = ARGS.slice();
-  if (TARGET === 'detailContent' && a.length && Array.isArray(a[0])) a = [a[0][0]];
-  if (TARGET === 'playerContent' && a.length && Array.isArray(a[0])) a = [a[0][0], a[1]];
+  // FongMi class-based passes `detailContent` an ARRAY of ids — 9anime.js reads
+  // `ids[0]`. Legacy TVBox/drpy2 sources take one id string, which is why the
+  // unwrap below exists. Decide by the marker on the instance rather than
+  // changing the shared convention (that would break every existing JS source).
+  var isClass = !!(owner && owner.__luma_catvod_spider);
+  if (isClass) {
+    if (TARGET === 'detailContent' && !Array.isArray(a[0])) a = [[a[0]]];
+  } else {
+    if (TARGET === 'detailContent' && a.length && Array.isArray(a[0])) a = [a[0][0]];
+    if (TARGET === 'playerContent' && a.length && Array.isArray(a[0])) a = [a[0][0], a[1]];
+  }
   var out = fn.apply(owner, a);
   var value = await Promise.resolve(out === undefined ? null : out);
   // TVBox scripts return either a plain object or an already-encoded JSON

@@ -130,7 +130,7 @@ node tools/run_probes.mjs --list       # 窗口探针清单（需 debug 窗口 +
 - 源若返回源作者本机的服务地址（如 `127.0.0.1:10010`）不可用：客户端只放行自身反代
   （`127.0.0.1:<端口>/proxy`），其余 loopback 地址被 SSRF 防护拒绝。
 - 公开解析接口与源站失效频繁，属正常现象；解析池失败保留原地址，由内置嗅探兜底。
-- JS 源尚未覆盖 drpy2 `initEnv` 完整 polyfill 与 FongMi 新版 class-based `Spider`。
+- JS 源：drpy2 `initEnv` 所需的 Web 全局与 FongMi class-based `Spider`（`export default class extends Spider`）均已对齐；但依赖 WebSocket / 原生加解密桥的少数规则（`net.js` / `dialog.js` 全量能力）只提供空兜底，不能完整运行。
 - 不支持外部播放器（mpv 通道已移除）、`luma://` 协议关联、JumpList 与全屏勿扰。
 
 ## 文档

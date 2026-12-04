@@ -8,7 +8,10 @@
    `reqs` 委托 `req`、`toBeijingTime` 东八区、`jsonToCookie/cookieToJson` 往返；
 3. **ds STUBS 空兜底**：`executeParse/rsaX/aesX/desX/js2Proxy/cachedRequest/`
    `JSProxyStream/JSFile/AIS/XMLHttpRequest/jsoup/pq/pj/pjfa/pjfh/pdfl` 等
-   依赖 Node/Java 桥、Luma 未复刻的符号，调用返回空而非抛 ReferenceError 中断整站。
+   依赖 Node/Java 桥、Luma 未复刻的符号，调用返回空而非抛 ReferenceError 中断整站；
+4. **FongMi class-based Spider**：`export default class extends Spider` 经
+   `catvod` / `catvod:host` 虚拟模块加载，验证无参构造、`init(ext)` 注入、
+   siteKey / proxyUrl 来自宿主、原型方法 `this` 绑定与对象序列化。
 
 运行： `<python-embed>/python.exe tests/offline/qjs_engine_check.py`
 要求：预先构建好的 qjs-runner 二进制，`LUMA_QJS_RUNNER` 或
@@ -86,10 +89,11 @@ def run(binary: Path, frames):
     return out, p.stderr.decode("utf-8", "replace")
 
 
-def frame(idx: int, source: str, method: str = "homeContent", args: list | None = None, ext: str = "", api: str = ""):
+def frame(idx: int, source: str, method: str = "homeContent", args: list | None = None, ext: str = "", api: str = "", site_key: str = "", proxy_port: int = 0):
     return {
         "id": idx, "source": source, "method": method,
         "args": args or [], "ext": ext, "api": api,
+        "site_key": site_key, "proxy_port": proxy_port,
         "assets_dir": str(ROOT / "sidecars" / "qjs-assets"),
         "timeout_ms": 30000,
     }
@@ -210,6 +214,46 @@ def check_ds_stubs(binary: Path):
     check(not (results.get("_call", "").startswith("crash")), "ds-stubs", "executeParse('x') safe", results.get("_call"))
 
 
+# ---- 4) FongMi class-based Spider ---------------------------------------
+CLASS_SPIDER = r"""
+import { Spider } from 'catvod';
+export default class extends Spider {
+  init(extend) { this.ext = extend; }
+  homeContent(filter) {
+    // this 必须可用：原型方法经 bindMethods 绑到实例；siteKey/proxyUrl 来自宿主。
+    return { list: [{
+      ctorArgs: arguments.length,
+      ext: this.ext,
+      siteKey: this.siteKey,
+      proxy: this.proxyUrl({ from: 'vod' }),
+      callThis: this.tag() + ':' + filter
+    }] };
+  }
+  tag() { return 'bound'; }
+}
+"""
+
+
+def check_class_spider(binary: Path):
+    resp, err = run(binary, [frame(1, CLASS_SPIDER, method="homeContent",
+                                   args=["F"], ext="EXT-X", site_key="clsite",
+                                   proxy_port=9978, api="https://x/cls.js")])
+    if not resp or resp[0].get("_parseerr"):
+        check(False, "class", "runner", str(resp[:1]))
+        return
+    check(bool(resp[0].get("ok")), "class", "engine loaded", str(resp[0].get("error", ""))[:300])
+    items = ((resp[0].get("result") or {}).get("list") or [])
+    if not items:
+        check(False, "class", "no result", str(resp[0])[:300])
+        return
+    it = items[0]
+    check(it.get("ext") == "EXT-X", "class", "init(ext) called", str(it.get("ext")))
+    check(it.get("siteKey") == "clsite", "class", "siteKey from host", str(it.get("siteKey")))
+    check(str(it.get("proxy", "")).startswith("http://127.0.0.1:9978/proxy?do=js&from=vod"),
+          "class", "proxyUrl from host", str(it.get("proxy")))
+    check(it.get("callThis") == "bound:F", "class", "prototype method this bound", str(it.get("callThis")))
+
+
 def main() -> int:
     binp = require_binary()
     if not binp:
@@ -221,6 +265,7 @@ def main() -> int:
     check_gbk(binp)
     check_ds_real(binp)
     check_ds_stubs(binp)
+    check_class_spider(binp)
     print("=" * 60)
     print(f"qjs engine check: {PASS} pass / {FAIL} fail")
     return 0 if FAIL == 0 else 1

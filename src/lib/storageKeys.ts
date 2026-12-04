@@ -40,6 +40,8 @@ export const LIVE_CHANNEL_KEY = "luma:live:channel:v1";
 export const LIVE_SOURCE_KEY = "luma:live:source:v1";
 /** 最近搜索词。 */
 export const SEARCH_HISTORY_KEY = "luma:search:history:v1";
+/** 换源弹窗「只看片名匹配」的勾选偏好。 */
+export const SOURCE_PICKER_ONLY_MATCH_KEY = "luma:source-picker:only-match:v1";
 /** 豆瓣信息补全的本地设置。 */
 export const DOUBAN_PREFS_KEY = "luma:douban:prefs";
 /** 电子节目单（EPG）地址的应用级设置。 */
@@ -64,6 +66,7 @@ export const ALL_STORAGE_KEYS: readonly string[] = [
   LIVE_CHANNEL_KEY,
   LIVE_SOURCE_KEY,
   SEARCH_HISTORY_KEY,
+  SOURCE_PICKER_ONLY_MATCH_KEY,
   DOUBAN_PREFS_KEY,
   EPG_URL_KEY,
 ];

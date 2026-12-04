@@ -23,6 +23,7 @@ import {
   SEARCH_HISTORY_KEY,
   SIDEBAR_KEY,
   SITE_CACHE_KEY,
+  SOURCE_PICKER_ONLY_MATCH_KEY,
 } from "./storageKeys";
 
 describe("storage key literals are frozen", () => {
@@ -39,6 +40,7 @@ describe("storage key literals are frozen", () => {
     expect(LIVE_CHANNEL_KEY).toBe("luma:live:channel:v1");
     expect(LIVE_SOURCE_KEY).toBe("luma:live:source:v1");
     expect(SEARCH_HISTORY_KEY).toBe("luma:search:history:v1");
+    expect(SOURCE_PICKER_ONLY_MATCH_KEY).toBe("luma:source-picker:only-match:v1");
     expect(DOUBAN_PREFS_KEY).toBe("luma:douban:prefs");
     expect(EPG_URL_KEY).toBe("luma:epg:url");
   });
@@ -57,6 +59,7 @@ describe("storage key literals are frozen", () => {
       LIVE_CHANNEL_KEY,
       LIVE_SOURCE_KEY,
       SEARCH_HISTORY_KEY,
+      SOURCE_PICKER_ONLY_MATCH_KEY,
       DOUBAN_PREFS_KEY,
       EPG_URL_KEY,
     ];

@@ -395,9 +395,64 @@ json5 / jinja / template）外，还有 **`drpy2.min.js`（67,385 B）引擎本�
 2. **真实规则文件的上游缺失**：`js_KTV歌厅` 的 `ext` 指向 `./js/drpy2.js`，该文件在
    `cluntop/tvbox` 上游 404。引擎侧已能跑真实规则（§5.5），这条属于站点资源缺失；按既有
    边界**不硬编码规则**，报告里如实标注即可。
-3. **当前 FongMi class-based `Spider` 规范**：现只做 `new Spider(ext)` 的粗粒度兼容，新版
-   class-based 规范（构造参数、`init` 时机、方法签名）尚未逐条对齐。
+3. **FongMi class-based `Spider` 规范（已对齐）**：原先只做 `new Spider(ext)` 的粗粒度兼容，
+   新版 class-based 源（`export default class X extends Spider`）因 class 是 function 被候选
+   收集里的 `typeof !== 'function'` 判据整个漏掉。现已按上游 `catvod.js` / `spider.js`
+   契约逐条对齐，见 §8。
 4. **交付包实机验证**：随包资源（`qjs-assets` 整目录 + `qjs-runner.exe` 经 `bundle.resources` / `bundle.externalBin` 落地）目前只有脚本级检查（`prepare_runtime.py --check`），仍需在干净机器上实际 `tauri build` 安装并跑一遍 JS 源。
+
+---
+
+## 8. FongMi class-based Spider 对齐（2026-12-04）
+
+上游契约（抓自 `FongMi/TV@097917c1` 的 `catvod.js` / `spider.js`）：源写
+`export default class X extends Spider`，`Spider` 从 `catvod` 导入；入口包装层
+`new entry.default()` **无参**构造，`init(extend)` 单独调用。基类构造函数无参，
+方法签名 `homeContent(filter)` / `categoryContent(tid,pg,filter,extend)` /
+`detailContent(ids)` / `searchContent(key,quick,pg)` / `playerContent(flag,id,vipFlags)`
+等；`host`（`catvod:host`）提供 `siteKey` / `proxyUrl` / `danmakuUrl`。
+
+本侧实现：
+
+| 层 | 改动 |
+|---|---|
+| 资源 | 新增 `js/lib/catvod.js`（`Spider` 基类，无参构造 + `bindMethods` 原型绑定，net/local/js 委托宿主全局）与 `js/lib/catvod-host.js`（`catvod:host` 虚拟模块实体，从 `globalThis` 读 `install_host` 注入的 siteKey / 端口）；两者进 `manifest.json` 并随包 |
+| `main.rs` | `normalize_module()` 把 `catvod` → `asset:catvod.js`、`catvod:host` → `asset:catvod-host.js`，在 basename 路径之前拦截（`catvod` 无 `.js` 后缀、`catvod:host` 会被 `Url::join` 误判成 `catvod:` scheme）；两者走既有 `asset:` loader 从磁盘读，**不在 Rust 里内联 JS 逻辑** |
+| `main.rs` | `install_host()` 多注入一个 `__luma_proxy_port` 全局；`catvod-host.js` 是纯静态资源，siteKey / 端口差异全在 `globalThis` 上，无需请求级占位符替换 |
+| `main.rs` | `BOOTSTRAP_JS` 放行 `export default class`：识别 `catvod.js` 基类打在原型上的 `__luma_catvod_spider` 标记（不靠方法名猜，避免误伤 drpy2 的函数导出），按 FongMi 契约 `new d()` 无参实例化；`init(ext)` 由既有候选循环统一调一次 |
+| 边界 | `net.js` / `dialog.js` 依赖 WebSocket / 文件 / 原生加解密桥，不照搬；`net.stream/openStream/ws/connect` 显式报错（静默返回空流会让源把空数据当成功），`js.aesX/desX/rsaX` 给空兜底（同 ds STUBS 口径），保证规则降级出空结果而非整站中断 |
+
+### 8.1 用真实源反推出的三处缺口（2026-12-04 补）
+
+合成源只验到 `init` / `siteKey` / `proxyUrl`，**不足以代表真实源**。拿
+`aar0u/CatVodSpiderJS` 的 `js/9anime.js`（FongMi 新版 API 的真实写法，68 个
+class-based 源同仓）逐行比对后，发现三处真实缺口并已修：
+
+| 缺口 | 真实源的用法 | 后果（修前） | 修法 |
+|---|---|---|---|
+| `net.req` 不存在 | `await this.net.req(url, {headers, timeout})` 是每条链路的第一句 | `Error: not a function`，**首页直接崩** | `catvod.js` 的 `net` 补齐上游方法面：`req/get/post/json/batch/map/sleep/getUserAgent/cached/refresh/peek/clearCache/download/getCookie/setCookie/session`；`req` 直接委托宿主 `globalThis.req`（同形 `{code, content, headers, error}`，且带 `then/catch`） |
+| `URL` 全局缺失 | `const origin = new URL(server.url).origin` 后拼 Referer | `URL is not defined`，**播放解析崩** | `HOST_JS` 加 WHATWG 子集：协议/主机/端口/路径/查询/哈希 + `origin` + `searchParams` + 相对解析 + `href`/`toJSON`/`canParse` |
+| `page()` 语义不符 | `return this.page(items, pg, 20)` | 返回 `{list, pg, limit, total}`：**不切片**、缺 `page`/`pagecount`，翻页失效 | 按上游 `net.js` 逐字段对齐：未给 `total` 时按 items 长度推算并 `slice`，返回 `{list, page, pagecount, limit, total}` |
+
+另外 `detailContent` 的参数形态也是 class-based 独有的分歧：上游传**数组**
+（`9anime.js` 直接 `ids[0]`），而宿主历史约定对 drpy2 传单个 id 字符串。
+`CALL_JS` 现在按实例上的 `__luma_catvod_spider` 标记分流：class-based 包成
+`[id]` 数组，legacy 维持原展开，互不影响。
+
+**不做的**：不硬编码任何站点的规则文件（KTV 的 `./js/drpy2.js` 上游 404 仍属站点资源缺失）；
+不追求全量 class-based 站点可用——本机配置里 6 个 JS 源全是 drpy2/JS0，没有真实
+class-based 站点可出画，只保证契约与 API 面链路打通。
+
+验证：
+- **真实源端到端**（手动，取 `aar0u/CatVodSpiderJS` 的 `js/9anime.js` 原文件 9131 B，
+  经 dev 引擎直跑）：`homeContent` → 27 条、50+ 分类与筛选器；`detailContent(["/anime/one-piece/"])`
+  → 1180 集 / 2 条线路（证明 `ids` 数组契约）；`playerContent` → 真实 HLS 地址 + Referer
+  头 + 1 条字幕（该站播放走 `enc` AES 解密，说明 crypto-js 副作用导入与 AES 都真实生效）。
+- `tests/offline/qjs_class_surface.py`（新增，进默认门禁）：用上述真实调用形态打
+  loopback 桩服务，**19 项全绿**；
+- `tests/offline/qjs_engine_check.py`：18 项保持通过（合成源契约 + 原型绑定）；
+- `p1.py` 的 class-based 用例（T-16）通过；`prepare_runtime.py --check` 11 个资源校验通过；
+  `python tools/check.py` **13/13**。
 
 ---
 
@@ -406,6 +461,7 @@ json5 / jinja / template）外，还有 **`drpy2.min.js`（67,385 B）引擎本�
 | 来源 | 链接 | 说明 |
 |------|------|------|
 | FongMi/TV 仓库 | <https://github.com/FongMi/TV> | `quickjs/` 模块、`catvod/` 协议层；`Module.java` / `Spider.java` / `Global.java` / `net.js` 所在仓库 |
+| aar0u/CatVodSpiderJS | <https://github.com/aar0u/CatVodSpiderJS> | **真实 class-based 源样本**（68 个 FongMi 新版 API 源）；`js/9anime.js`、`js/hongguo.js` 为新版 API，其 README 明确「旧版 `__jsEvalReturn` 脚本不在 sites.json 里，只作参考」。本仓 §8.1 的缺口即由 `js/9anime.js` 逐行比对得出 |
 | DeepWiki · 6.1 JavaScript Extensions | <https://deepwiki.com/FongMi/TV/6.1-javascript-extensions> | QuickJS 引擎、`evaluateModule`、`QuickJSContext.BytecodeModuleLoader`；文件级索引：`quickjs/src/main/java/com/fongmi/quickjs/utils/Module.java`（模块解析）、`crawler/Spider.java`（URI 归一化与调用）、`method/Global.java`（宿主注入）、`bean/Req.java` / `Res.java`；内置库在 `quickjs/src/main/assets/js/lib/`（网络垫片在 FongMi/TV 中为 `http.js`，部分分支/派生仓库称 `net.js`） |
 | hjdhnx/drpy-node | <https://github.com/hjdhnx/drpy-node> | catvod ESM 引擎、`drpyS` 沙箱、`initEnv` 注入参考 |
 | DeepWiki · Execution Engines | <https://deepwiki.com/hjdhnx/drpy-node/3-source-management> | 五种引擎的统一接口（home / homeVod / category / detail / search / play / proxy / action / init）与 `catvod` 动态 `import()` 口径 |

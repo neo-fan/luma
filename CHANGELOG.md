@@ -6,6 +6,32 @@
 
 ## [Unreleased]
 
+### 变更
+
+- **支持 FongMi 新版 class-based JS 源**（`import {Spider} from "catvod"` + `export default class X extends Spider`）。此前只认旧式 `__jsEvalReturn` / `__JS_SPIDER__`，社区新源一律加载失败。
+  - 契约取自上游 `FongMi/TV` 的 `catvod.js` / `net.js`，用 GitHub 上真实的新版源（`aar0u/CatVodSpiderJS` 的 `js/9anime.js`）逐行比对验证，而不是照文档猜。
+  - 新增 `catvod` / `catvod:host` 两个虚拟模块：`normalize_module()` 在 basename 归一路上先行拦截（`catvod` 没有 `.js` 后缀、`catvod:host` 会被 `Url::join` 误判成 `catvod:` scheme）；两者都是磁盘资源，**不在 Rust 里内联 JS**。
+  - 实例化按上游契约来：`new entry.default()` **无参**构造、`init(ext)` 单独调用。识别用基类打在原型上的 `__luma_catvod_spider` 标记，不靠方法名猜（那会误伤 drpy2 的函数导出）。
+  - `Spider` 基类补齐真实源会碰的方法面：`net.req/json/get/post/batch/map/sleep/getUserAgent/cached/refresh/peek/clearCache/download/session/getCookie/setCookie`（`req` 委托宿主，同形 `{code, content, headers, error}` 且带 `then/catch`）、`local.get(key, fallback)` 与 JSON 往返、`page(items, pg, limit, total)` 按页切片。
+  - 宿主补 `URL` 全局（rquickjs 只带 JS 核心）：`origin` / `host` / `hostname` / `port` / `pathname` / `search` / `hash` / `searchParams` / 相对解析 / `href` / `canParse`。真实源的 `playerContent` 普遍用 `new URL(u).origin` 拼 Referer，缺了直接崩。
+  - `detailContent` 的参数形态按类型分流：class-based 收到**数组**（上游 `ids[0]` 就是这么读），legacy 源维持原来的单 id 展开。
+  - 不支持的能力显式报错而不是静默返回空：`net.stream/openStream/ws/connect`（宿主没有流式通道/WebSocket），避免源把空流当成功、一路拉到 EOF 卡死。
+  - 实测（dev 窗口 + 真实站点）：首页 27 条 + 50 余个筛选器、分类 18 条、详情 2 线路 / 1221 集、播放解出真实 HLS（带 `Referer`）并起播（`readyState=4`、`currentTime` 持续增长、缓冲 47.9s）。
+
+### 修复
+
+- **所有 JS 源的详情被判成「空列表」，于是「没有线路、无法播放」**（用户反馈：新加的 class-based 源点播放没反应）。
+  - 现场日志：`detail empty / reason=empty list`，随后按片名回查 `no title match`、跨源兜底 `probed: 0`。但同一 id 直接调 `spider_invoke` 能拿到 26 集——问题在应用侧的归一化，不在源。
+  - 根因：`detailContent` 的 IPC 契约是**数组**（`lib/invoke.ts::detail` 直接读 `list.length` / `list[0]`），而 TVBox / FongMi / drpy2 脚本统一返回信封 `{ list: [...] }`，sidecar 原样透传。CMS 侧早有 `cms_parse::normalize_spider_result` 拆信封，**QuickJS 路径没有**，于是 `list.length` 是 `undefined`，有内容也被当成空。
+  - 修复：`domain/spider/quickjs.rs` 在 `invoke()` 返回前对 `detailContent` 拆信封；home / category / search **保留信封**（前端要从对象里同时读 `list` 与 FongMi `page()` 给的 `page`/`pagecount`）。已是数组或确实没有详情时原样返回，不伪造条目。
+  - 影响面覆盖全部 JS 源（drpy2 的详情同样受益），py / CMS 不受影响。
+- **换源弹窗取消「只看片名匹配」后，每次打开又被勾上**：弹窗关闭即卸载，勾选状态原先只是组件内的 `useState(true)`，重开必然回到默认。改为落盘偏好（`luma:source-picker:only-match:v1`），关闭弹窗乃至重启应用都保留用户的选择；缺省 / 损坏 / 存储不可用时仍按默认勾选，不影响换源。搜索页的同名开关不受影响。
+
+### 维护
+
+- 新增 `tests/offline/qjs_class_surface.py`：按真实 class-based 源的调用形态（cheerio 命名导入、crypto-js 副作用导入、`net.req`、`new URL().origin`、`this.page` 切片、`detailContent(ids)`）打 loopback 桩服务，19 项断言；已进默认门禁（12 → 13 项）。
+- `docs/js-support.md` 新增 §8.1，记录用真实源反推出的三处缺口（`net.req` 缺失、`URL` 缺失、`page()` 语义不符）与 `detailContent` 数组契约；参考来源补上 `aar0u/CatVodSpiderJS`。README 的已知限制同步（`initEnv` 那句过时表述一并纠正）。
+
 ## [2.3.3] - 2026-12-03
 
 ### 修复

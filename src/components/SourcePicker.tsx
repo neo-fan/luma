@@ -18,6 +18,7 @@ import {
 import type { SourceView } from "../lib/sourceCache";
 import type { SourceOption } from "../lib/sources";
 import { favoriteFirst, toggleFavoriteSite, useFavoriteSites } from "../lib/siteFavorites";
+import { readOnlyMatch, writeOnlyMatch } from "../lib/sourcePickerPrefs";
 import type { Site } from "../types/luma";
 
 interface SourcePickerProps {
@@ -97,7 +98,8 @@ export default function SourcePicker({
   const [loading, setLoading] = useState(false);
   const [backfilling, setBackfilling] = useState(false);
   const [error, setError] = useState("");
-  const [onlyMatch, setOnlyMatch] = useState(true);
+  // 弹窗关闭即卸载：勾选偏好必须落盘，否则每次打开都被重置回默认。
+  const [onlyMatch, setOnlyMatch] = useState(readOnlyMatch);
   const [picking, setPicking] = useState("");
   const aliveRef = useRef(true);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -339,7 +341,10 @@ export default function SourcePicker({
                   <input
                     type="checkbox"
                     checked={onlyMatch}
-                    onChange={(event) => setOnlyMatch(event.target.checked)}
+                    onChange={(event) => {
+                      writeOnlyMatch(event.target.checked);
+                      setOnlyMatch(event.target.checked);
+                    }}
                   />
                   只看片名匹配
                 </label>
