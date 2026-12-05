@@ -16,6 +16,7 @@ import { usePageState } from "../lib/usePageState";
 import { MIN_TITLE_MATCH_SCORE, rankByTitle, titleMatchScore } from "../lib/format";
 import { favoriteFirst } from "../lib/siteFavorites";
 import { capItems } from "../lib/listLimits";
+import { scopeBySite } from "../lib/searchScope";
 import { putDetailSeed } from "../lib/handoff";
 import {
   clearSearchHistory,
@@ -697,18 +698,39 @@ export default function SearchPage({
   // 默认收敛到片名匹配：搜索过程中流式上屏时就只展示命中的条目，
   // 把源站「无匹配时回退整页推荐」的无关卡片挡在可见列表之外。
   // 关口只放在渲染层，hits 始终保留全量——用户关掉开关还能看原始结果。
+  //
+  // 站点下拉同样在渲染层收敛：选了某一站就立刻只看这一站的结果，
+  // 不必再点一次「搜索」重跑一遍 12~20 秒的聚合（切回全部站点即还原）。
+  const scopedSite = target === ALL_SITES ? null : selectableSites.find((item) => item.key === target);
+  const scopedSiteName = scopedSite?.name ?? target;
+  const scopedHits = scopeBySite(hits, target, ALL_SITES);
+  /** 该站本次是否失败：决定空态文案是「没条目」还是「源挂了」。 */
+  const scopedFailure = scopedSite
+    ? failureRows.find((row) => row.siteKey === scopedSite.key)
+    : undefined;
   const visibleHits = onlyMatches
-    ? hits.filter((hit) => hit.matchScore >= MIN_TITLE_MATCH_SCORE)
-    : hits;
+    ? scopedHits.filter((hit) => hit.matchScore >= MIN_TITLE_MATCH_SCORE)
+    : scopedHits;
+  /** 头部主结论跟随收敛：选了站点就报这一站的命中数，否则仍报全局。 */
+  const scopeMatchCount =
+    target === ALL_SITES
+      ? matchCount
+      : scopedHits.filter((hit) => hit.matchScore >= MIN_TITLE_MATCH_SCORE).length;
 
   /**
    * 状态条右侧的诊断统计，逐项只在有意义时出现，用 ` · ` 连接。
    * 全部为空时不留尾巴分隔符——否则完成态会显示「12 个失败 · 」。
    */
   const statsLine = [
-    siteStats.total > 0 ? `${siteStats.ok}/${siteStats.total} 站点` : "",
+    // 收敛到某一站时，先报「在看哪一站、这一站多少条」：全局的
+    // 「47/70 站点 · 共 346 条」在这个视图下只会和卡片数打架。
+    scopedSite
+      ? `${scopedSiteName} · ${scopedHits.length} 条`
+      : siteStats.total > 0
+        ? `${siteStats.ok}/${siteStats.total} 站点`
+        : "",
     // 总条数等于命中数时只报命中数，不把同一个数字说两遍。
-    hits.length > 0 && (totalHits || hits.length) !== matchCount
+    !scopedSite && hits.length > 0 && (totalHits || hits.length) !== matchCount
       ? `共 ${totalHits || hits.length} 条`
       : "",
     hitsTruncated ? `仅显示前 ${hits.length} 条` : "",
@@ -853,9 +875,12 @@ export default function SearchPage({
               </>
             ) : (
               <>
-                {/* 主结论：用户问的是「找到几部匹配的片」，先给这个数。 */}
-                <span className="search-progress__count">{matchCount}</span>
-                <span className="search-progress__label">部片名匹配</span>
+                {/* 主结论：用户问的是「找到几部匹配的片」，先给这个数。
+                    选了站点就只报这一站，和下面的卡片数保持一致。 */}
+                <span className="search-progress__count">{scopeMatchCount}</span>
+                <span className="search-progress__label">
+                  {scopedSite ? `部片名匹配（仅 ${scopedSiteName}）` : "部片名匹配"}
+                </span>
                 {/* .result-meta 是回归探针约定的「聚合已收尾」信号（6 个探针 +
                     2 个校验脚本读它），只在非检索中挂上；改版时别按视觉需要删掉。 */}
                 <span
@@ -876,7 +901,7 @@ export default function SearchPage({
                 onChange={(event) => setOnlyMatches(event.target.checked)}
               />
               只看片名匹配
-              {!onlyMatches && matchCount > 0 ? `（${matchCount} 条）` : ""}
+              {!onlyMatches && scopeMatchCount > 0 ? `（${scopeMatchCount} 条）` : ""}
             </label>
             {/* 失败源入口：一两个失败是常态，不值得在检索途中报一次；
                 ≥3 才算「源大面积不通」，此时展开才有诊断价值。 */}
@@ -972,17 +997,40 @@ export default function SearchPage({
         </Dialog.Root>
 
         {!loading && searched && visibleHits.length === 0 ? (
-          <Empty
-            title={
-              hits.length === 0 ? "没有找到相关内容" : "没有片名匹配的结果"
-            }
-            description={
-              hits.length === 0
-                ? "换个关键词，或选择其它站点再试。"
-                : "关闭「只看片名匹配」可查看其它站点返回的结果。"
-            }
-            icon={SearchX}
-          />
+          // 收敛到某一站后空，跟「整个搜索没结果」是两件事：
+          // 前者要么该站这次真没条目，要么该站失败了，得把出口说清楚。
+          scopedSite && hits.length > 0 ? (
+            <Empty
+              title={`${scopedSiteName} 本次没有结果`}
+              description={
+                scopedFailure
+                  ? `这一站在本次搜索里失败（${scopedFailure.message}）。可以看全部站点，或只搜这一站再试一次。`
+                  : "这一站在本次聚合里没有返回片名匹配的条目。可以看全部站点，或只搜这一站再试一次。"
+              }
+              icon={SearchX}
+              action={
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  onClick={() => setTarget(ALL_SITES)}
+                >
+                  看全部站点
+                </button>
+              }
+            />
+          ) : (
+            <Empty
+              title={
+                hits.length === 0 ? "没有找到相关内容" : "没有片名匹配的结果"
+              }
+              description={
+                hits.length === 0
+                  ? "换个关键词，或选择其它站点再试。"
+                  : "关闭「只看片名匹配」可查看其它站点返回的结果。"
+              }
+              icon={SearchX}
+            />
+          )
         ) : null}
 
         {visibleHits.length > 0 ? (
