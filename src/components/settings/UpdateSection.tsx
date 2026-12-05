@@ -1,14 +1,21 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import ConfirmDialog from "../ConfirmDialog";
 import ErrorBar from "../ErrorBar";
 import { api, errorMessage } from "../../lib/invoke";
 import { log } from "../../lib/logger";
 import {
   channelLabel,
-  mergeProgress,
   percentOf,
-  type ProgressView,
 } from "../../lib/updateProgress";
+import {
+  adoptRunning,
+  beginDownload,
+  completeDownload,
+  connectProgress,
+  failDownload,
+  getDownloadState,
+  subscribeDownload,
+} from "../../lib/updateDownloadStore";
 import { readUpdatePrefs, writeUpdatePrefs } from "../../lib/updatePrefs";
 import { APP_VERSION, IS_DEV_BUILD, formatVersion } from "../../lib/version";
 import type { UpdateInfo } from "../../types/luma";
@@ -26,36 +33,32 @@ type Phase = "idle" | "checking" | "downloading" | "ready" | "installing";
  */
 export default function UpdateSection() {
   const [info, setInfo] = useState<UpdateInfo | null>(null);
-  const [phase, setPhase] = useState<Phase>("idle");
+  /**
+   * checking / installing 是纯界面瞬时态；downloading / ready 属于「下载会话」，
+   * 存在模块级 store 里——切到别的路由后端仍在传字节，回来要接着显示同一份
+   * 进度，而不是复位成 idle 再撞「已经有一个下载在进行」。
+   */
+  const [ui, setUi] = useState<"idle" | "checking" | "installing">("idle");
+  const session = useSyncExternalStore(subscribeDownload, getDownloadState);
+  const phase: Phase =
+    ui === "checking" ? "checking" : ui === "installing" ? "installing" : session.phase;
   // 进度存成「合并后的视图」：同一通道内单调不减，换通道才允许重置，
   // 重置那一帧用 rewound 标记，界面直接落位而不是从高位滑回 0。
-  const [view, setView] = useState<ProgressView | null>(null);
-  const [installer, setInstaller] = useState("");
+  const view = session.view;
+  const installer = session.installer;
   const [tip, setTip] = useState("");
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [prefs, setPrefs] = useState(readUpdatePrefs);
 
-  // 下载进度：整段订阅一次，组件卸载即退订。
+  // 进度订阅**整个会话只接一次**，且不随组件卸载退订：切到别的路由时后端
+  // 还在下载，事件要照常合并进 store，回设置页才是同一条进度。
   useEffect(() => {
-    let alive = true;
-    let off: (() => void) | undefined;
-    void api
-      .onUpdateProgress((next) => setView((prev) => mergeProgress(prev, next)))
-      .then((unlisten) => {
-        if (alive) {
-          off = unlisten;
-        } else {
-          unlisten();
-        }
-      })
-      .catch(() => {
+    connectProgress((onProgress) => {
+      void api.onUpdateProgress(onProgress).catch(() => {
         // 事件订阅失败不影响主流程：进度条退化为不确定态。
       });
-    return () => {
-      alive = false;
-      off?.();
-    };
+    });
   }, []);
 
   // 进页面先读一次缓存结果（后端 10 分钟 TTL），失败不打扰用户。
@@ -80,7 +83,7 @@ export default function UpdateSection() {
     if (phase === "checking" || phase === "downloading") {
       return;
     }
-    setPhase("checking");
+    setUi("checking");
     setError("");
     setTip("");
     try {
@@ -97,7 +100,7 @@ export default function UpdateSection() {
       setError(`检查更新失败：${errorMessage(err)}`);
       log.warn("update check failed", { message: errorMessage(err) });
     } finally {
-      setPhase("idle");
+      setUi("idle");
     }
   };
 
@@ -105,16 +108,14 @@ export default function UpdateSection() {
     if (phase === "downloading") {
       return;
     }
-    setPhase("downloading");
-    setError("");
-    setTip("");
     // 不先造一个 0%：第一条进度事件到达前显示「正在连接更新服务器」，
     // 比特意画一根空条再让它突然跳到 30% 更像实话。
-    setView(null);
+    beginDownload();
+    setError("");
+    setTip("");
     try {
       const path = await api.updateDownload();
-      setInstaller(path);
-      setPhase("ready");
+      completeDownload(path);
       setTip(
         IS_DEV_BUILD
           ? "安装包已下载并校验通过。调试构建不执行安装，请用正式版验证流程。"
@@ -122,9 +123,17 @@ export default function UpdateSection() {
       );
       log.info("update downloaded", { path });
     } catch (err) {
-      setPhase("idle");
-      setError(`下载失败：${errorMessage(err)}`);
-      log.warn("update download failed", { message: errorMessage(err) });
+      const message = errorMessage(err);
+      // 后端互斥闸门还亮着：说明有下载在跑，界面只是不知道。切到下载中
+      // 继续接收事件，而不是让用户对着「已经有一个下载在进行」反复点。
+      if (message.includes("已经有一个下载在进行")) {
+        adoptRunning();
+        setTip("上一次的下载仍在进行，进度会继续显示在这里。");
+      } else {
+        failDownload();
+        setError(`下载失败：${message}`);
+      }
+      log.warn("update download failed", { message });
     }
   };
 
@@ -136,7 +145,7 @@ export default function UpdateSection() {
     if (!installer) {
       return;
     }
-    setPhase("installing");
+    setUi("installing");
     setError("");
     setTip("");
     // 静默/被动安装期间应用必须退出，界面没有机会再更新。记下目标版本，
@@ -152,7 +161,7 @@ export default function UpdateSection() {
     } catch (err) {
       // 安装根本没启动，撤销标记，下次启动不要误报失败。
       writeUpdatePrefs({ pendingVersion: "" });
-      setPhase("ready");
+      setUi("idle");
       setError(`启动安装失败：${errorMessage(err)}`);
     }
   };
@@ -322,7 +331,17 @@ export default function UpdateSection() {
         </div>
       ) : null}
 
-      {tip ? <p className="tip tip--ok">{tip}</p> : null}
+      {tip ? (
+        <p className="tip tip--ok">{tip}</p>
+      ) : phase === "ready" ? (
+        // 切走路由再回来时组件 state 已重置，会话里却还躺着已校验的安装包；
+        // 把结论重新说出来，别让用户面对一个「立即安装」按钮却不知道它在等什么。
+        <p className="tip tip--ok">
+          {IS_DEV_BUILD
+            ? "安装包已下载并校验通过。调试构建不执行安装，请用正式版验证流程。"
+            : "安装包已下载并校验通过，点击「立即安装」继续。"}
+        </p>
+      ) : null}
 
       {/* 更新说明来自 CHANGELOG，纯文本展示：不渲染 markdown，避免源站内容进 DOM。 */}
       {info?.hasUpdate && info.notes ? (
