@@ -6,6 +6,12 @@
 
 ## [Unreleased]
 
+## [2.4.1] - 2026-12-06
+
+### 修复
+
+- **升级 `cookie` 到 0.18.3，关闭 Dependabot 告警**（GHSA-8wcq-xq25-7fhm）：Tauri 2.12.5 / wry 依赖的 `cookie 0.18.2` 在 fork 后可能复用私有 nonce。Luma 是 Windows 单进程应用、不 fork，实际不可达；仍用 `cargo update -p cookie --precise 0.18.3` 收掉告警，Rust 单测全绿。
+
 ## [2.4.0] - 2026-12-06
 
 ### 变更
