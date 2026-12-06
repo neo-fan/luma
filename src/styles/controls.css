@@ -742,6 +742,23 @@
   background: var(--panel-raised);
 }
 
+/* 首页分类栏「更多 / 收起」：沿用 chip 尺寸，仅用虚线边弱化，避免和真实分类抢焦点。 */
+.chip--more {
+  color: var(--text-soft);
+  border-style: dashed;
+}
+
+/* 首页页头筛选入口：默认弱色，展开或已有筛选值时提亮，提示面板里藏着条件。 */
+.chip--filter-toggle {
+  color: var(--text-soft);
+}
+
+.chip--filter-toggle.is-active {
+  color: var(--text);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
 /**
  * 「豆瓣资料补全中」：虚线边 + 呼吸点。
  *

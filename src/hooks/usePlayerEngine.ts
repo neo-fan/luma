@@ -37,6 +37,7 @@ import { createPrefsWriter } from "./playerPrefsWriter";
 import { createVolumeFader } from "./playerVolumeFade";
 import { log } from "../lib/logger";
 import { mediaIsAdvancing } from "../lib/mediaAlive";
+import { bufferedAheadSeconds } from "../lib/mediaBuffer";
 import { smoothBitrate } from "../lib/mediaMeasure";
 import { probeLineVerdict } from "../lib/playProbe";
 import { failoverCopy } from "../lib/sessionFailover";
@@ -898,6 +899,7 @@ export function usePlayerEngine({
       element: stallHintEl,
       video,
       rateBps: () => rateBps,
+      bufferedAhead: () => bufferedAheadSeconds(video),
       isCurrent: () => videoRef.current === video,
       // 首帧前交给 onSlowNotice，不重复报「等了多久」；但续播落到坏分片是例外：
       // 进度已跳到 N 秒、画面却停在那一帧，那条路径上没有别的提示（模拟里 26s

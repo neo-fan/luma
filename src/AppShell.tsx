@@ -564,11 +564,13 @@ export default function AppShell() {
                 {sidebarCollapsed ? "展开" : "收起"}
               </span>
             </button>
-            <div className="sidebar__foot">
-              <span className="sidebar__version">
-                version: {versionLabel}
-                {/* 同机并存时版本号可能完全一样，靠通道后缀与数据目录区分。 */}
-                {channelLabel ? (
+            {/* 版本 / 构建号是开发信息：stable 用户在设置页「关于」看同一份数据，
+                侧栏不再常驻两行小字；dev / beta 仍保留，供同机多通道排错。 */}
+            {channelLabel ? (
+              <div className="sidebar__foot">
+                <span className="sidebar__version">
+                  version: {versionLabel}
+                  {/* 同机并存时版本号可能完全一样，靠通道后缀与数据目录区分。 */}
                   <span
                     className={`sidebar__${channelLabel}`}
                     title={
@@ -579,15 +581,15 @@ export default function AppShell() {
                   >
                     {channelLabel}
                   </span>
-                ) : null}
-              </span>
-              <span
-                className="sidebar__stamp"
-                title={readableBuildTime(startedAt || BUILD_TIME) || "构建时间戳"}
-              >
-                build: {unifiedBuildStamp(startedAt) || "unknown"}
-              </span>
-            </div>
+                </span>
+                <span
+                  className="sidebar__stamp"
+                  title={readableBuildTime(startedAt || BUILD_TIME) || "构建时间戳"}
+                >
+                  build: {unifiedBuildStamp(startedAt) || "unknown"}
+                </span>
+              </div>
+            ) : null}
           </div>
         </aside>
         {/* 路由内容：播放页常驻在下方独立层里，这里只渲染其它页面。停在播放

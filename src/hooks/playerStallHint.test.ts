@@ -11,6 +11,8 @@ interface HarnessOptions {
   logAfterMs?: number;
   /** 下载速率（字节/秒）；不给 = 还没采到。 */
   rate?: number | null;
+  /** 当前播放位置的缓冲余量（秒）；给 0 表示已播到缓存末端。 */
+  bufferedAheadSec?: number;
   enabled?: boolean;
   current?: boolean;
 }
@@ -42,6 +44,7 @@ function harness(options: HarnessOptions) {
     element,
     video: video as unknown as StallHintVideo,
     rateBps: () => options.rate ?? null,
+    bufferedAhead: () => options.bufferedAheadSec ?? 0,
     showAfterMs: options.showAfterMs,
     logAfterMs: options.logAfterMs,
     isEnabled: () => options.enabled ?? true,
@@ -192,6 +195,21 @@ describe("stall hint", () => {
     h.advance(3_000);
     expect(h.element.textContent).toBe("已等待 3s · 源几乎无数据");
     expect(h.element.textContent).not.toContain("↓");
+  });
+
+  it("缓存还有可播内容时不报源死，也不催换线", () => {
+    expect(
+      formatStallText(13_000, 87, {
+        bufferedAheadSec: 12,
+        suggestSwitch: true,
+      }),
+    ).toBe("已等待 13s · 已缓存 12s · 上游无新增");
+
+    const h = harness({ rate: 87, bufferedAheadSec: 12, showAfterMs: 500 });
+    h.fire("waiting");
+    h.advance(13_000);
+    expect(h.element.textContent).toBe("已等待 13s · 已缓存 12s · 上游无新增");
+    expect(h.element.textContent).not.toContain("建议换线");
   });
 
   it("stop 幂等、撤监听并停定时器", () => {

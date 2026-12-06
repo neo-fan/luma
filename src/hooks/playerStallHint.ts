@@ -35,6 +35,8 @@ export interface StallHintOptions {
   video: StallHintVideo;
   /** 当前下载速率（字节/秒）；`null` = 还没采到，提示里就不写速率。 */
   rateBps?: () => number | null;
+  /** 当前播放位置的缓冲余量（秒）：有缓存时不能把上游停下拉流说成「源死了」。 */
+  bufferedAhead?: () => number;
   /** 卡顿持续多久才显示（过滤重缓冲抖动，避免每 0.5s 闪一下）。 */
   showAfterMs?: number;
   /** 卡顿持续多久记一条 warn（release 现场没有卡顿日志，这是唯一取证点）。 */
@@ -68,20 +70,27 @@ const MAX_SHOWN_SEC = 60;
 const SWITCH_HINT_MS = 12_000;
 /** 每秒不到这么多字节 = 上游几乎没在交付（死链上反代仍会搬回几百字节错误页）。 */
 const DRY_BPS = 1024;
+/** 当前位置还有这么多秒可播，就不报「源几乎无数据 / 建议换线」。 */
+const BUFFERED_MIN_SEC = 1;
 
 /** `已等待 6s · ↓ 52 KB/s`；`bps` 为 null 时只报等待时长。 */
 export function formatStallText(
   waitedMs: number,
   bps: number | null,
-  options: { suggestSwitch?: boolean } = {},
+  options: { suggestSwitch?: boolean; bufferedAheadSec?: number } = {},
 ): string {
   const sec = Math.min(MAX_SHOWN_SEC, Math.max(1, Math.floor(waitedMs / 1000)));
   const parts = [sec >= MAX_SHOWN_SEC ? `已等待 ${MAX_SHOWN_SEC}s+` : `已等待 ${sec}s`];
-  if (bps !== null) {
+  const ahead = options.bufferedAheadSec ?? 0;
+  if (ahead > BUFFERED_MIN_SEC) {
+    // hls.js 缓冲够时本来就会停止拉流，反代速率为 0 不能读成「源死了」。
+    parts.push(`已缓存 ${Math.max(1, Math.round(ahead))}s · 上游无新增`);
+  } else if (bps !== null) {
     // 结论优先于读数：`↓ 87 B/s` 会让人以为还在慢慢下。
     parts.push(bps < DRY_BPS ? "源几乎无数据" : `↓ ${formatBytesPerSec(bps)}`);
   }
-  if (options.suggestSwitch) {
+  // 还有缓存可播时不催换线：播完缓存再给结论。
+  if (options.suggestSwitch && ahead <= BUFFERED_MIN_SEC) {
     parts.push("建议换线");
   }
   return parts.join(" · ");
@@ -90,6 +99,7 @@ export function formatStallText(
 export function createStallHint(options: StallHintOptions): StallHintHandle {
   const { element, video } = options;
   const rateBps = options.rateBps ?? (() => null);
+  const bufferedAhead = options.bufferedAhead ?? (() => 0);
   const showAfterMs = options.showAfterMs ?? DEFAULT_SHOW_AFTER_MS;
   const logAfterMs = options.logAfterMs ?? DEFAULT_LOG_AFTER_MS;
   const tickMs = options.tickMs ?? DEFAULT_TICK_MS;
@@ -158,6 +168,7 @@ export function createStallHint(options: StallHintOptions): StallHintHandle {
       visible = true;
       element.textContent = formatStallText(waitedMs, rateBps(), {
         suggestSwitch: waitedMs >= SWITCH_HINT_MS,
+        bufferedAheadSec: bufferedAhead(),
       });
       element.style.opacity = "1";
     }

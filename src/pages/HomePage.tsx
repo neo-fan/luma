@@ -119,6 +119,8 @@ const SWITCH_DEBOUNCE_MS = 300;
 
 /** 沉浸式首页：推荐列表前 5 条进头图轮播，其余进横排。 */
 const HERO_COUNT = 5;
+/** 分类 chip 默认只露出前 6 个；几十个分类全铺开会把首屏压满，其余走「更多」。 */
+const VISIBLE_CATEGORY_LIMIT = 6;
 /** 分类无限滚动的硬上限：超过后停止翻页，避免 catItems 无限增长。 */
 const MAX_CAT_PAGES = 20;
 const MAX_CAT_ITEMS = 1200;
@@ -228,6 +230,10 @@ export default function HomePage({
    * 分类时重置——TVBox 的筛选定义与选中值都只对产生它的分类有效。
    */
   const [filterSel, setFilterSel] = useState<Record<string, string>>({});
+  /** 筛选面板默认收起，页头只留一个入口；切站 / 切分类时重置。 */
+  const [filterOpen, setFilterOpen] = useState(false);
+  /** 分类 chip 超过 6 个时只露出前 6 个，其余走「更多」。 */
+  const [showAllCategories, setShowAllCategories] = useState(false);
   /** 下拉的即时值；真正的 siteKey 由防抖后的 onSiteChange 更新。 */
   const [draftSite, setDraftSite] = useState(siteKey);
   /** 下一次 siteKey 生效时是否跳过缓存（用户主动切换 = 自动刷新）。 */
@@ -257,6 +263,15 @@ export default function HomePage({
   const classes = leafClasses(
     homeState.data?.classes?.length ? homeState.data.classes : (site?.categories ?? []),
   );
+  // 选中的分类可能落在前 6 个之外：此时自动展开，别让用户看不到自己选的 tab。
+  const activeCategoryIndex = classes.findIndex((item) => item.type_id === activeTid);
+  const categoriesExpanded =
+    showAllCategories || activeCategoryIndex >= VISIBLE_CATEGORY_LIMIT;
+  const visibleClasses = categoriesExpanded
+    ? classes
+    : classes.slice(0, VISIBLE_CATEGORY_LIMIT);
+  const hiddenCategoryCount = classes.length - visibleClasses.length;
+  const activeFilterCount = Object.keys(filterSel).length;
   // 值的归属以数据自己携带的 siteKey 为准：usePageState 现在在渲染期换值，
   // 键一变这份读回的就是新站点的数据（没有则为 null），不存在旧数据串页。
   const homeForSite = homeState.siteKey === siteKey ? homeState.data : null;
@@ -312,6 +327,7 @@ export default function HomePage({
   // 外部 siteKey 变化（配置加载、App 恢复偏好）时同步下拉显示。
   useEffect(() => {
     setDraftSite(siteKey);
+    setShowAllCategories(false);
   }, [siteKey]);
 
   useEffect(() => {
@@ -558,6 +574,7 @@ export default function HomePage({
   /** 切站 / 切分类时清空筛选选中值（定义与选中值都只对产生它的分类有效）。 */
   useEffect(() => {
     setFilterSel({});
+    setFilterOpen(false);
   }, [siteKey, activeTid]);
 
   const isCategory = activeTid !== "";
@@ -807,6 +824,18 @@ export default function HomePage({
               onToggle={() => toggleFavoriteSite(siteKey)}
             />
           ) : null}
+          {isCategory && filterDefs.length > 0 ? (
+            <button
+              type="button"
+              className={
+                filterOpen ? "chip chip--filter-toggle is-active" : "chip chip--filter-toggle"
+              }
+              aria-expanded={filterOpen}
+              onClick={() => setFilterOpen((value) => !value)}
+            >
+              筛选{activeFilterCount > 0 ? ` · ${activeFilterCount}` : ""}
+            </button>
+          ) : null}
         </div>
         <IconButton
           name="refresh"
@@ -831,24 +860,44 @@ export default function HomePage({
           {classes.length === 0 ? (
             <span className="chip chip--muted">暂无分类</span>
           ) : (
-            classes.map((item) => (
-              <button
-                key={item.type_id}
-                type="button"
-                className={
-                  activeTid === item.type_id ? "chip is-active" : "chip"
-                }
-                aria-pressed={activeTid === item.type_id}
-                title={
-                  item.parentName
-                    ? `${item.parentName} / ${item.type_name}`
-                    : item.type_name
-                }
-                onClick={() => selectCategory(item.type_id)}
-              >
-                {item.type_name || item.type_id}
-              </button>
-            ))
+            <>
+              {visibleClasses.map((item) => (
+                <button
+                  key={item.type_id}
+                  type="button"
+                  className={
+                    activeTid === item.type_id ? "chip is-active" : "chip"
+                  }
+                  aria-pressed={activeTid === item.type_id}
+                  title={
+                    item.parentName
+                      ? `${item.parentName} / ${item.type_name}`
+                      : item.type_name
+                  }
+                  onClick={() => selectCategory(item.type_id)}
+                >
+                  {item.type_name || item.type_id}
+                </button>
+              ))}
+              {!categoriesExpanded && hiddenCategoryCount > 0 ? (
+                <button
+                  type="button"
+                  className="chip chip--more"
+                  onClick={() => setShowAllCategories(true)}
+                >
+                  更多 {hiddenCategoryCount}
+                </button>
+              ) : null}
+              {showAllCategories && classes.length > VISIBLE_CATEGORY_LIMIT ? (
+                <button
+                  type="button"
+                  className="chip chip--more"
+                  onClick={() => setShowAllCategories(false)}
+                >
+                  收起
+                </button>
+              ) : null}
+            </>
           )}
         </div>
       ) : null}
@@ -856,7 +905,7 @@ export default function HomePage({
       {/* 筛选面板：TVBox `homeContent(filter=true)` 返回的 filters（豆瓣[py]
           的「电影筛选/电视筛选」等）。有定义才渲染；每组一行 chips，点
           「全部」清该组。 */}
-      {isCategory && filterDefs.length > 0 ? (
+      {isCategory && filterDefs.length > 0 && filterOpen ? (
         <div className="filter-panel" data-testid="filter-panel">
           {filterDefs.map((def) => {
             const activeV = activeOptionV(def, filterSel);

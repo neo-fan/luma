@@ -14,6 +14,7 @@ import type { BufferCodecsData } from "hls.js";
 import { describeHlsError, isTimingFailure } from "../lib/playErrors";
 import { hlsLoadBudget } from "../lib/hlsBudget";
 import { hasMediaStopped } from "../lib/mediaMeasure";
+import { bufferedAheadSeconds } from "../lib/mediaBuffer";
 import { readPlayerPrefs, writePlayerPrefs } from "../lib/playerPrefs";
 import { EXTERNAL_PLAY_ENABLED, PLAY_FAILURE_HINT } from "../lib/features";
 import { errorMessage } from "../lib/invoke";
@@ -150,6 +151,15 @@ const HARD_STATUS_RETRIES = 1;
  */
 const HARD_STATUS_RUN_LIMIT = 3;
 
+/**
+ * 出过画之后源失败：当前位置还剩这么多秒可播就先播完，不立刻出错误卡。
+ *
+ * hls.js 的缓冲是「已经拿到的媒体数据」，源死了也应该让它播完；错误卡只该在
+ * 缓存耗尽（或播放头落进空洞）时接管，否则用户看着还在动的画面却被判失败。
+ */
+const BUFFER_DRAIN_KEEP_SEC = 1;
+const BUFFER_DRAIN_DONE_SEC = 0.4;
+
 /** hls.js 的错误数据里用得到的三个字段；不引它的内部类型，便于单测与降级。 */
 interface HlsErrorView {
   details?: string;
@@ -214,6 +224,8 @@ export function attachHlsDecoder(host: DecoderHost, url: string): void {
   let hardStatusRun = 0;
   /** 已因连续 HTTP 错误停手：此后不再处理任何 ERROR（错误卡已经在屏上）。 */
   let gaveUp = false;
+  /** 源失败后正在等缓存播完：只挂一次 timeupdate，避免重复报错。 */
+  let drainWatched = false;
   let retryTimer: number | null = null;
   const cancelRetry = () => {
     if (retryTimer !== null) {
@@ -410,6 +422,32 @@ export function attachHlsDecoder(host: DecoderHost, url: string): void {
     if (host.session.hasPlayed()) {
       // 这一条地址作废掉，但会话与线路都不判死。
       host.session.invalidateAddress();
+      // 缓存里还有可播内容：先把已拿到的媒体播完，错误卡等缓冲耗尽再出。
+      // 此时不能走 retryStaleAddress——那会重建实例，把还能播的缓存直接掐掉。
+      if (!drainWatched && bufferedAheadSeconds(video) > BUFFER_DRAIN_KEEP_SEC) {
+        drainWatched = true;
+        host.ui.notice("上游已断，正在播完已缓存内容");
+        const onTimeUpdate = () => {
+          if (bufferedAheadSeconds(video) > BUFFER_DRAIN_DONE_SEC) {
+            return;
+          }
+          video.removeEventListener("timeupdate", onTimeUpdate);
+          drainWatched = false;
+          if (!disposed) {
+            host.ui.error(card);
+          }
+        };
+        video.addEventListener("timeupdate", onTimeUpdate);
+        host.lifecycle.trackDisposer(() => {
+          video.removeEventListener("timeupdate", onTimeUpdate);
+          drainWatched = false;
+        });
+        return;
+      }
+      // 已经在等缓存播完：后续同一轮的 ERROR 不再重复出卡。
+      if (drainWatched) {
+        return;
+      }
       // 出过画才试「重新要地址」：长时间暂停后签名过期 / 上游连接被拒的表现就是
       // 连续 4xx/5xx，刷新能恢复说明线路没坏、只是这一条地址陈旧。上层按「同一
       // 地址只补一次」执行，失败仍出卡，不引入自动换线/换源。
