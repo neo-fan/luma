@@ -360,6 +360,13 @@ export default function PlayerPage({
     remarks: vod?.vod_remarks?.trim() || "",
     siteName: activeSiteName || "",
   };
+  /**
+   * 单集电影的跨源续播：不同源的集名可能是「正片 / HD国语 / 1080P」，
+   * 不能要求集名相同，否则换源后从 0 起播并覆盖同一剧名下的进度。
+   * 用 ref 读取，避免线路数据晚到时把正在播的实例重建一次。
+   */
+  const singleEpisodeRef = useRef(false);
+  singleEpisodeRef.current = Boolean(activeLine && activeLine.episodes.length === 1);
 
   // 历史数据层（续播/倍速/片头片尾记忆 + 5 秒节流写回）。
   const {
@@ -387,6 +394,7 @@ export default function PlayerPage({
     resumeMsRef,
     lastMediaRef,
     historyMetaRef,
+    singleEpisodeRef,
     historyLabelRef,
     flushHistoryRef,
     attachSignal: playerRoot,

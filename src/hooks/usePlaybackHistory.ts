@@ -4,6 +4,7 @@ import { ledgerSuccess } from "../lib/failoverLedger";
 import { HISTORY_WRITE_THROTTLE_MS, RESUME_MIN_POSITION_MS } from "../lib/constants";
 import { resolutionFromVideo } from "../lib/resolution";
 import { episodeNumber } from "../lib/sources";
+import { samePlaybackEpisode } from "../lib/historyResume";
 import { api } from "../lib/invoke";
 import { parseSkipConfig, parseSkipEnabled, serializeSkipConfig } from "../lib/skipSegments";
 import type { SkipSegment } from "../lib/skipSegments";
@@ -29,6 +30,11 @@ export interface UsePlaybackHistoryOptions {
   lastMediaRef: MutableRefObject<{ positionMs: number; durationMs?: number }>;
   /** 封面 / 备注 / 站点名（详情晚到时由 5 秒节流写入补上）。 */
   historyMetaRef: MutableRefObject<{ pic: string; remarks: string; siteName: string }>;
+  /**
+   * 当前线路是否只有一集（单集电影）。用 ref 不进 effect 依赖：线路数据可能
+   * 晚到，若把它变成依赖会让播放器在「历史读完 → 线路到达」之间重建一次。
+   */
+  singleEpisodeRef: MutableRefObject<boolean>;
   /** 当前集名 / 线路名 / 当前集源地址（随剧集列表异步确定，用 ref 不进 effect 依赖）。 */
   historyLabelRef: MutableRefObject<{
     episodeName: string;
@@ -116,6 +122,7 @@ export function usePlaybackHistory({
   resumeMsRef,
   lastMediaRef,
   historyMetaRef,
+  singleEpisodeRef,
   historyLabelRef,
   flushHistoryRef,
   attachSignal,
@@ -171,9 +178,12 @@ export function usePlaybackHistory({
           setSkipConfig(segs);
           setSkipEnabledState(enabled);
         }
-        const sameEpisode =
-          hit?.playUrl === playUrl ||
-          Boolean(hit?.episodeName && hit.episodeName === episodeName);
+        const sameEpisode = samePlaybackEpisode(hit, {
+          playUrl,
+          episodeName,
+          episodeNumber: episodeNumber(episodeName) ?? undefined,
+          singleEpisode: singleEpisodeRef.current,
+        });
         if (
           !alive ||
           !hit?.positionMs ||

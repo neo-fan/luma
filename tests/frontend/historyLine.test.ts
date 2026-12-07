@@ -100,4 +100,14 @@ describe("player favourites & history line contract", () => {
     expect(detail).toContain("resume.playFrom");
     expect(detail).toContain("resume.episodeName");
   });
+
+  it("resumes single-episode movies across sources with different episode labels", () => {
+    const historyHook = read("src/hooks/usePlaybackHistory.ts");
+    expect(historyHook).toContain("samePlaybackEpisode(hit,");
+    expect(historyHook).toContain("singleEpisodeRef.current");
+    const page = read("src/pages/PlayerPage.tsx");
+    expect(page).toContain(
+      "singleEpisodeRef.current = Boolean(activeLine && activeLine.episodes.length === 1)",
+    );
+  });
 });
