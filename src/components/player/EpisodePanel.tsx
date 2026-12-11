@@ -75,9 +75,10 @@ export default function EpisodePanel({
               {lines.length} 条线路 · 当前线路 {episodes.length} 集
             </span>
           ) : null}
-          {/* 换源与「有没有剧集」无关：目录没取到时它恰恰是唯一出路，不能跟着
-              选集区一起消失（这正是「地址拿不到 → 换源也没了」的成因）。 */}
-          {onSwitchSource ? (
+          {/* 换源只在「选集区异常」时出现：目录加载失败 / 为空时它是这里的唯一
+              出路，不能跟着剧集一起消失。正常态不重复——详情信息区（PlayerAbout）
+              已经有一个换源入口，两处同屏并列就是「UI 重复」。 */}
+          {onSwitchSource && (view === "error" || view === "empty") ? (
             <IconButton name="swap" label="换源" onClick={onSwitchSource} />
           ) : null}
         </div>

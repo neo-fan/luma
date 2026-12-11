@@ -6,7 +6,49 @@
  * 可验证部分（window.history 本身由浏览器保证）。
  */
 import { describe, expect, it } from "vitest";
-import { playTargetHistoryPatch, type PlayTarget } from "./nav";
+import {
+  playTargetHistoryPatch,
+  sectionOf,
+  withDetailSection,
+  type PlayTarget,
+} from "./nav";
+
+describe("sectionOf", () => {
+  it("maps top-level paths to sidebar sections", () => {
+    expect(sectionOf("/")).toBe("home");
+    expect(sectionOf("/search")).toBe("search");
+    expect(sectionOf("/favorites")).toBe("favorites");
+    expect(sectionOf("/history")).toBe("history");
+    expect(sectionOf("/settings")).toBe("settings");
+  });
+  it("treats the player route as its own section", () => {
+    expect(sectionOf("/player")).toBe("player");
+    expect(sectionOf("/player/py_x/123")).toBe("player");
+  });
+});
+
+describe("withDetailSection", () => {
+  const detail = { name: "detail" as const, siteKey: "s", vodId: "1", title: "片" };
+
+  it("records which section the detail was opened from", () => {
+    expect(withDetailSection(detail, { title: "片" }, "/search")).toEqual({
+      title: "片",
+      from: "search",
+    });
+    expect(withDetailSection(detail, {}, "/favorites")).toEqual({ from: "favorites" });
+  });
+
+  it("keeps the original source when swiping sources inside detail", () => {
+    // detail → detail（换源）：current 是 /detail/...，沿用上一次的 from。
+    expect(withDetailSection(detail, {}, "/detail/s/1", "search")).toEqual({
+      from: "search",
+    });
+  });
+
+  it("leaves non-detail targets untouched", () => {
+    expect(withDetailSection({ name: "home" }, { keep: 1 }, "/search")).toEqual({ keep: 1 });
+  });
+});
 
 const target: PlayTarget = {
   siteKey: "py_new",

@@ -47,6 +47,13 @@ export type Navigate = (view: View, replace?: boolean) => void;
 /** detail 路由随 history.state 携带的载荷。 */
 export interface DetailNavState {
   title?: string;
+  /**
+   * 打开这页详情之前所在的侧栏分区（`home` / `search` / `favorites` / `history`，
+   * 以及 `player`）。详情是整页路由，但侧栏高亮应跟随「从哪来」——从搜索点进
+   * 就亮搜索、从收藏点进就亮收藏，而不是一律亮首页（那会造成「点视频像跳回
+   * 首页」的错觉）。缺省按 home 处理。
+   */
+  from?: string;
 }
 
 /** player 路由随 history.state 携带的载荷（大字段不进 URL）。 */
@@ -63,6 +70,41 @@ export interface AppLocation {
   pathname: string;
   search: string;
   state: unknown;
+}
+
+/**
+ * 路径 → 侧栏分区。详情页归它「从哪来」的分区（AppShell 用 detail 的
+ * `from` 覆盖），播放页归 player，其余按一级路径。
+ *
+ * 与 AppShell 的 `section` 计算保持同一口径：这是侧栏高亮的唯一判据来源。
+ */
+export function sectionOf(pathname: string): string {
+  if (pathname.startsWith("/player")) {
+    return "player";
+  }
+  const first = pathname.split("/")[1] ?? "";
+  return first === "" ? "home" : first;
+}
+
+/**
+ * 导航到 detail 时注入来源分区：从非 detail 页进入才记录，详情内换源
+ * （detail → detail）保留原来源，否则换一次源侧栏就从「搜索」跳回「搜索」
+ * 又从「首页」重算，高亮会跳。
+ */
+export function withDetailSection(
+  view: View,
+  state: unknown,
+  currentPathname: string,
+  previousFrom?: string,
+): unknown {
+  if (view.name !== "detail") {
+    return state;
+  }
+  const detailState = (state ?? {}) as DetailNavState;
+  const from = currentPathname.startsWith("/detail")
+    ? previousFrom ?? detailState.from
+    : sectionOf(currentPathname);
+  return from ? { ...detailState, from } : detailState;
 }
 
 export function viewToLocation(view: View): AppLocation {

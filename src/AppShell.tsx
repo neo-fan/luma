@@ -40,7 +40,15 @@ import {
   readableBuildTime,
 } from "./lib/version";
 import { currentChannel, currentStartedAt, loadRuntimeInfo, unifiedBuildStamp } from "./lib/appInfo";
-import { navBack, registerNav, viewToLocation, type View } from "./lib/nav";
+import {
+  navBack,
+  registerNav,
+  sectionOf,
+  viewToLocation,
+  withDetailSection,
+  type DetailNavState,
+  type View,
+} from "./lib/nav";
 import {
   readUpdatePrefs,
   shouldAutoCheck,
@@ -262,14 +270,35 @@ export default function AppShell() {
     return () => window.cancelAnimationFrame(frame);
   }, [location.key, scrollHost]);
 
+  /** 进入 detail 时记住来源分区，供侧栏高亮跟随（换源 detail→detail 保留）。 */
+  const detailFromRef = useRef<string | undefined>(undefined);
+
   // 导航桥：所有页面 props / 自动换线 / 命令面板的跳转都汇到这里，
   // 保证跳转前先保存当前页滚动位置。
   useEffect(() => {
+    const injectDetailFrom = (view: View, state: unknown): unknown => {
+      // 读最新 location（不放进依赖，避免每次 URL 变化重建导航桥）。
+      const current = window.location.hash.replace(/^#/, "");
+      const pathname = current.split("?")[0] || "/";
+      const next = withDetailSection(view, state, pathname, detailFromRef.current);
+      // state 可能是 null（home / search 等无载荷路由），不能直接取字段。
+      const from =
+        next && typeof next === "object"
+          ? (next as DetailNavState).from
+          : undefined;
+      if (from) {
+        detailFromRef.current = from;
+      }
+      return next;
+    };
     registerNav({
       navigate: (view: View, replace = false) => {
         saveScroll();
         const loc = viewToLocation(view);
-        rNav(loc.pathname + loc.search, { replace, state: loc.state });
+        rNav(loc.pathname + loc.search, {
+          replace,
+          state: injectDetailFrom(view, loc.state),
+        });
       },
       back: () => {
         saveScroll();
@@ -278,7 +307,10 @@ export default function AppShell() {
       resetTo: (view: View) => {
         saveScroll();
         const loc = viewToLocation(view);
-        rNav(loc.pathname + loc.search, { replace: true, state: loc.state });
+        rNav(loc.pathname + loc.search, {
+          replace: true,
+          state: injectDetailFrom(view, loc.state),
+        });
       },
     });
     return () => registerNav(null);
@@ -452,15 +484,14 @@ export default function AppShell() {
     };
   }, [setCache, setPreferredSite]);
 
-  const sectionPath = `/${location.pathname.split("/")[1] ?? ""}`;
   const isPlayerRoute = location.pathname.startsWith("/player");
+  // 详情是整页路由，但侧栏高亮跟随「从哪来」：从搜索点进就亮搜索、从收藏点进
+  // 就亮收藏，不再一律亮首页——后者是「点视频像跳回首页」的错觉来源。
+  // 深链 / 刷新没有来源（from 缺省）时按首页处理。
+  const detailFrom = (location.state as DetailNavState | null)?.from;
   const section = location.pathname.startsWith("/detail")
-    ? "home"
-    : isPlayerRoute
-      ? "player"
-      : sectionPath === "/" || sectionPath === ""
-        ? "home"
-        : sectionPath.slice(1);
+    ? detailFrom || "home"
+    : sectionOf(location.pathname);
   /**
    * 「播放」导航只服务点播会话。
    *
