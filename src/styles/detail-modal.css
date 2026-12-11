@@ -10,14 +10,17 @@
   animation: modal-scrim-in var(--dur) var(--ease-out) both;
 }
 
-/* 高度自适应内容：剧集少时弹框跟着收，不留一大片空；内容多到超过上限才内部滚动。 */
+/* 高度贴合内容、内容超出上限时内部滚动。
+   关键是 flex 链每层都 min-height:0（允许收缩），page 用 flex:1 而不是 height:100%
+   —— height:100% 在 auto 高度父级里解析不出来，会让 page 撑到内容高度、溢出被裁、
+   滚不到最后一集。 */
 .detail-modal {
   position: fixed;
   top: 50%;
   left: 50%;
   z-index: 1001;
-  width: min(92vw, 980px);
-  max-height: min(88vh, 860px);
+  width: min(94vw, 1120px);
+  max-height: min(90vh, 900px);
   transform: translate(-50%, -50%);
   display: flex;
   flex-direction: column;
@@ -31,14 +34,21 @@
 }
 
 .detail-modal__body {
-  flex: 1;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
   min-height: 0;
   overflow: hidden;
 }
 
-/* 弹框里的详情页：撑满弹框高度，滚动落在它自己的 .page-body。 */
+/* 弹框里的详情页：用 flex 撑满并允许收缩（min-height:0），滚动落在 .page-body。
+   顶部留白收紧（整页是 30px，弹框里 18px 更紧凑，多留一行给剧集）。 */
 .detail-modal .page {
-  height: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+  --page-pad-t: 18px;
+  --page-pad-x: 24px;
 }
 
 .detail-modal__close {

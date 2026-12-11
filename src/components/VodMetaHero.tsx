@@ -41,6 +41,26 @@ export interface VodMetaHeroProps {
   posterPlaceholder?: string;
 }
 
+/** 名单最多显示的人数，超出补「等」。 */
+const NAME_LIMIT = 8;
+
+/**
+ * 把导演 / 主演名单拼成一行可读文本。
+ * 豆瓣给的是数组；源站给的是 `/`、`、`、`,` 串起来的字符串，这里统一切分。
+ * 超上限截断——名单不是这一屏的主角，撑高 hero 反而把剧集挤出首屏。
+ */
+function joinNames(list: string[] | undefined, fallback: string): string {
+  const names =
+    list && list.length > 0
+      ? list
+      : fallback.split(/\s*[/、,，]\s*/).filter((item) => item.trim());
+  if (names.length === 0) {
+    return "";
+  }
+  const shown = names.slice(0, NAME_LIMIT);
+  return names.length > NAME_LIMIT ? `${shown.join(" / ")} 等` : shown.join(" / ");
+}
+
 const VARIANTS = {
   detail: {
     root: "detail-hero",
@@ -124,12 +144,10 @@ export default function VodMetaHero({
     : [vod?.vod_year, vod?.vod_area, vod?.type_name, vod?.vod_remarks]
         .map((item) => item?.trim())
         .filter((item): item is string => Boolean(item));
-  const director = douban?.directors.length
-    ? douban.directors.join(" / ")
-    : plainText(vod?.vod_director);
-  const actors = douban?.actors.length
-    ? douban.actors.join(" / ")
-    : plainText(vod?.vod_actor);
+  // 导演 / 主演名单过长（豆瓣常给 10+ 人）会把 hero 撑成好几行，把剧集与线路挤到
+  // 首屏之外——详情弹框里尤其明显。统一截断到 8 个 + 「等」，整页与弹框共用。
+  const director = joinNames(douban?.directors, plainText(vod?.vod_director));
+  const actors = joinNames(douban?.actors, plainText(vod?.vod_actor));
   /** 只在「还没有豆瓣资料、但请求已经在路上」时提示，资料到货即消失。 */
   const filling = Boolean(doubanPending) && !douban;
   /**

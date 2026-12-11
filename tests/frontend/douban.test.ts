@@ -545,8 +545,9 @@ describe("douban ui contract", () => {
     expect(detail).not.toContain("douban-meta");
     expect(hero).toContain("`★ ${douban.rating.toFixed(1)}");
     expect(hero).toContain("douban.genres.join");
-    expect(hero).toContain("douban.directors.join");
-    expect(hero).toContain("douban.actors.join");
+    // 导演 / 主演走 joinNames：豆瓣数组成员优先，源站串兜底（过长截断 8 个 + 等）。
+    expect(hero).toContain("joinNames(douban?.directors");
+    expect(hero).toContain("joinNames(douban?.actors");
     expect(hero).toContain("plainText(douban?.intro)");
     expect(hero).toContain("vod?.vod_remarks?.trim()");
     expect(hero).toContain(
