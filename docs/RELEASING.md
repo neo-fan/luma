@@ -151,6 +151,8 @@ corepack pnpm build:beta       # beta（app.luma.beta），只在预发布时用
 
 发版就是三件事：本地验证过 → 写 CHANGELOG → 一笔提交 + tag 推上去让 CI 出包。
 
+> **分支前提**：新功能都在 `develop` 上开发，经人工验收后 merge 到 `main`，再在 `main` 上收口打 tag。单人项目不用 PR，`main` / `develop` 只设禁强推与禁删除防误操作。完整顺序见 `docs/BRANCHING.md` §4；下面只列版本收口本身。
+
 ```bash
 # 1) 本地验证（§2.1 全绿；窗口回归按 §2.2 需要时再做）
 python tools/check.py
