@@ -40,7 +40,15 @@ import {
   readableBuildTime,
 } from "./lib/version";
 import { currentChannel, currentStartedAt, loadRuntimeInfo, unifiedBuildStamp } from "./lib/appInfo";
-import { navBack, registerNav, viewToLocation, type View } from "./lib/nav";
+import {
+  navBack,
+  registerNav,
+  viewToLocation,
+  withDetailBackground,
+  type DetailNavState,
+  type View,
+} from "./lib/nav";
+import { useBackgroundRoutes } from "./lib/backgroundRoutes";
 import {
   readUpdatePrefs,
   shouldAutoCheck,
@@ -150,6 +158,8 @@ export default function AppShell() {
   const location = useLocation();
   const rNav = useNavigate();
   const contentRef = useRef<HTMLElement | null>(null);
+  /** 详情抽屉的底背景页（routes.tsx 的 Provider 渲染），非详情时为 null。 */
+  const backgroundRoutes = useBackgroundRoutes();
 
   /* ---------- 直播常驻层 ---------- */
   const lives = useAppStore(selectLives);
@@ -262,6 +272,41 @@ export default function AppShell() {
     return () => window.cancelAnimationFrame(frame);
   }, [location.key, scrollHost]);
 
+  /**
+   * 详情页抽屉的背景页：进入 detail 时记住「从哪来」，让抽屉能覆盖在原页面上。
+   *
+   * 用 ref 而非 state：导航是高频动作，读当前 location 必须拿到最新值；且背景
+   * 只在「从非 detail 页进入 detail」时更新——详情页内换源（detail → detail）
+   * 不能把背景换成详情自己，否则关抽屉就无处可回。
+   */
+  const detailBackgroundRef = useRef<DetailNavState["backgroundLocation"] | null>(null);
+
+  /** 把背景页注入 detail 的 state；用纯函数以便钉住换源不覆盖背景的约束。 */
+  const withBackground = useCallback(
+    (view: View, state: unknown): unknown => {
+      if (view.name !== "detail") {
+        return state;
+      }
+      const next = withDetailBackground(
+        view,
+        state,
+        {
+          pathname: location.pathname,
+          search: location.search,
+          state: location.state,
+          key: location.key,
+        },
+        detailBackgroundRef.current ?? undefined,
+      );
+      const bg = (next as DetailNavState).backgroundLocation;
+      if (bg) {
+        detailBackgroundRef.current = bg;
+      }
+      return next;
+    },
+    [location],
+  );
+
   // 导航桥：所有页面 props / 自动换线 / 命令面板的跳转都汇到这里，
   // 保证跳转前先保存当前页滚动位置。
   useEffect(() => {
@@ -269,7 +314,10 @@ export default function AppShell() {
       navigate: (view: View, replace = false) => {
         saveScroll();
         const loc = viewToLocation(view);
-        rNav(loc.pathname + loc.search, { replace, state: loc.state });
+        rNav(loc.pathname + loc.search, {
+          replace,
+          state: withBackground(view, loc.state),
+        });
       },
       back: () => {
         saveScroll();
@@ -278,11 +326,14 @@ export default function AppShell() {
       resetTo: (view: View) => {
         saveScroll();
         const loc = viewToLocation(view);
-        rNav(loc.pathname + loc.search, { replace: true, state: loc.state });
+        rNav(loc.pathname + loc.search, {
+          replace: true,
+          state: withBackground(view, loc.state),
+        });
       },
     });
     return () => registerNav(null);
-  }, [rNav, saveScroll]);
+  }, [rNav, saveScroll, withBackground]);
 
   /**
    * 全局 Esc 返回上一级。
@@ -311,6 +362,11 @@ export default function AppShell() {
         return;
       }
       if (document.querySelector(".source-picker")) {
+        return;
+      }
+      // 详情抽屉开着时 Esc 交给 Radix Dialog 关抽屉（→ navBack）；这里再退一次
+      // 会连背景页一起退掉，变成「关详情却回了首页」。
+      if (document.querySelector(".detail-drawer")) {
         return;
       }
       // 命令面板开着时 Esc 只关面板（Radix 处理），别顺手退页面。
@@ -452,15 +508,20 @@ export default function AppShell() {
     };
   }, [setCache, setPreferredSite]);
 
-  const sectionPath = `/${location.pathname.split("/")[1] ?? ""}`;
   const isPlayerRoute = location.pathname.startsWith("/player");
-  const section = location.pathname.startsWith("/detail")
-    ? "home"
-    : isPlayerRoute
-      ? "player"
-      : sectionPath === "/" || sectionPath === ""
-        ? "home"
-        : sectionPath.slice(1);
+  const isDetailRoute = location.pathname.startsWith("/detail/");
+  // 详情是覆盖在来源页上的抽屉：侧栏高亮应跟随背景页（搜索页打开详情就亮
+  // 「搜索」），而不是一律亮「首页」——后者正是「点视频像跳回首页」的错觉来源。
+  const detailState = (location.state ?? {}) as DetailNavState;
+  const effectivePath = isDetailRoute
+    ? detailState.backgroundLocation?.pathname ?? "/"
+    : location.pathname;
+  const effectiveSectionPath = `/${effectivePath.split("/")[1] ?? ""}`;
+  const section = isPlayerRoute
+    ? "player"
+    : effectiveSectionPath === "/" || effectiveSectionPath === ""
+      ? "home"
+      : effectiveSectionPath.slice(1);
   /**
    * 「播放」导航只服务点播会话。
    *
@@ -603,6 +664,9 @@ export default function AppShell() {
               </section>
             }
           >
+            {/* 详情抽屉打开时，背景页（搜索/首页/收藏…）照常渲染在底下；
+                Outlet 此时渲染 DetailPageRoute = 抽屉本体。关闭抽屉即回到背景页。 */}
+            {backgroundRoutes}
             <Outlet />
           </Suspense>
           {/* 直播常驻层：停在 /live 时正常显示，切到其它页面只切 visibility

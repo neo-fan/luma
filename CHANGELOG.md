@@ -6,6 +6,15 @@
 
 ## [Unreleased]
 
+### 变更
+
+- **详情页改为右侧抽屉**：从搜索 / 首页 / 收藏点片后，详情以右侧滑出面板覆盖在原页面上，关闭即回原页，不再「搜索 → 首页 → 播放页」来回跳。URL 仍是 `/detail/:siteKey/:vodId`（刷新 / 前进后退 / 深链 / 换源照常），路由仍是唯一真源；侧栏高亮跟随抽屉底下的来源页（从搜索进就亮「搜索」，不再一律亮「首页」）。点播放关抽屉切播放页，播放链路不变。
+
+### 维护
+
+- 合并依赖 patch 更新：cargo（xxhash-rust / regex / url）与 npm（react-query / tauri api+cli / lucide-react / react-router / @types/node）两组 minor/patch，重生成 lock 后前端 930 测试全绿。
+- 建立 `main` + `develop` 双长期分支模型（`docs/BRANCHING.md`）：develop 开发验收后合入 main、main 打 tag 出包；单人阶段不开 PR，分支只设禁强推 / 禁删除。CI 触发扩展到 develop。
+
 ## [2.4.2] - 2026-12-07
 
 ### 修复

@@ -1,0 +1,87 @@
+/* ---------- 详情抽屉（右侧滑出） ----------
+   详情不再是整页路由，而是覆盖在来源页（搜索/首页/收藏）上的右侧面板：
+   关闭即回原页，消除「搜索 → 详情 → 首页」的跳来跳去。路由仍是 /detail/...
+   唯一真源（刷新/前进后退/深链照常），这里只管视觉与滑入动效。 */
+.detail-drawer__scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  background: rgba(4, 6, 11, 0.6);
+  animation: drawer-scrim-in var(--dur) var(--ease-out) both;
+}
+
+.detail-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 901;
+  width: min(70vw, 860px);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-soft);
+  border-left: 1px solid var(--border-strong);
+  box-shadow: -12px 0 40px rgba(0, 0, 0, 0.4);
+  outline: none;
+  animation: drawer-slide-in var(--dur-slow) var(--ease-out) both;
+}
+
+.detail-drawer__body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* 抽屉里的详情页：占满抽屉高度，滚动发生在它自己的 .page-body（见 layout.css
+   的滚动约定），不依赖 AppShell 的 :scope > .page .page-body 选择器。 */
+.detail-drawer .page {
+  height: 100%;
+}
+
+.detail-drawer__close {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel-raised);
+  color: var(--text-soft);
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.detail-drawer__close:hover {
+  background: var(--panel-hover);
+  color: var(--text);
+}
+
+@keyframes drawer-scrim-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes drawer-slide-in {
+  from { transform: translateX(24px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+/* 窄屏：抽屉铺满，避免 70vw 太挤。 */
+@media (max-width: 720px) {
+  .detail-drawer {
+    width: 100vw;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .detail-drawer,
+  .detail-drawer__scrim {
+    animation: none;
+  }
+}
