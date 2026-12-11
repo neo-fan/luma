@@ -1,14 +1,15 @@
 name: checks
 
-# 每次推到 main 与 PR 都跑可移植的离线门禁；发布 tag 仍由 release.yml 负责出包。
+# 推到两条长期分支（main / develop）与指向它们的 PR 都跑可移植的离线门禁；
+# 发布 tag 仍由 release.yml 负责出包。日常 PR 的目标是 develop，见 docs/BRANCHING.md。
 # 只跑 check.py --ci：契约 / 版本 / 发布工具 / 文档一致性 / Python 语法 / 前端类型 / 前端单测。
 # 需要随包运行时或 Rust 工具链的检查留给本地默认门禁与发版流程。
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
-    branches: [main]
+    branches: [main, develop]
   workflow_dispatch:
 
 permissions:

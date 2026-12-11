@@ -84,6 +84,7 @@ jar 走不通是硬事实（父类 `com.github.catvod.crawler.Spider` 不在 jar
 - 文本文件 **UTF-8 无 BOM**、**LF**（`core.autocrlf=false`、`core.safecrlf=true`）；禁止用 `-c core.safecrlf=false` 绕过提交失败，应先转 LF 再 `git add --renormalize .`。
 - 源码与配置文件名 ASCII 小写蛇形 / kebab；文档标题中文、文件名 ASCII；JSON 保存中文用 `ensure_ascii=False`；Rust/TS 标识符 ASCII，注释可中文。
 - 提交信息 `type(scope): 摘要`，正文写为什么。一个提交只做一件事。
+- **分支**：两条长期分支 `main`（发版基准）/ `develop`（集成主干）均禁止直推；日常从 `develop` 切 `type/*` 短期分支、PR 回 `develop`、squash 合并后删除。发版临时放开 `main` 直推以保留版本提交的 SHA 供 tag 校验，完事立即恢复——完整流程见 `docs/BRANCHING.md`。
 - 产物（`dist/`、`src-tauri/target/`、运行时二进制）不入库；发版后工作区必须干净。
 - 构建产物（安装器 / exe）由维护者自行确认，不重复校验版本串与安装冒烟。
 
@@ -144,6 +145,7 @@ node tools/run_probes.mjs             # 全套；--list / --only=a,b / --with-ui
 | 测试分层 / 用例该放哪 / 各层命令 | `docs/TESTING.md` |
 | 改项目要守什么规矩 / 已知工程债 | `docs/MAINTENANCE.md` |
 | 升版本 / 打包 / 验收 | `docs/RELEASING.md` |
+| 分支模型 / PR 流程 / 发版时如何衔接保护 | `docs/BRANCHING.md` |
 | 目录、产物归口、编码约定 | `docs/project-layout.md` |
 | 贡献流程 | `CONTRIBUTING.md` |
 | 安全模型与漏洞报告 | `SECURITY.md` |
