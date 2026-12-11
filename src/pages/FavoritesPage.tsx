@@ -14,6 +14,7 @@ import { usePageState } from "../lib/usePageState";
 import { useAsyncAction } from "../hooks/useAsyncAction";
 import { sameTitle } from "../lib/format";
 import { notify } from "../lib/notify";
+import { useAppStore } from "../stores/appStore";
 import type { FavoriteItem, HistoryItem, VodRef } from "../types/luma";
 
 interface FavoritesPageProps {
@@ -22,6 +23,8 @@ interface FavoritesPageProps {
 
 /** 收藏页：列表 + 取消收藏。 */
 export default function FavoritesPage({ navigate }: FavoritesPageProps) {
+  // 点卡片弹详情框（与首页/搜索页一致）；续播按钮仍直接进播放页。
+  const openDetailModal = useAppStore((s) => s.openDetailModal);
   // 收藏是本地 SQLite 读，成本极低：列表先直出，再静默刷新（详情页刚点过
   // 星标时能立刻反映出来），有数据时不再闪 Spinner。
   const [items, setItems] = usePageState<FavoriteItem[]>("favorites:items", []);
@@ -46,13 +49,18 @@ export default function FavoritesPage({ navigate }: FavoritesPageProps) {
   const openDetail = (item: FavoriteItem) => {
     const target = detailTargetFor(item, historyRows);
     // 缺 siteKey / vodId 会拼出 `#/detail//123` 这种路由匹配不上的地址，以前会被
-    // 兜底静默送回首页（看起来就是「点播放跳首页」）。残缺数据不交给路由。
+    // 兜底静默送回首页（看起来就是「点播放跳首页」）。残缺数据不交给任何入口。
     if (!target.siteKey || !target.vodId) {
       notify.error("这条收藏缺少片源信息，无法打开");
       return;
     }
     putDetailSeed(target.siteKey, vodSeedFromRef(item, target));
-    navigate(target);
+    // 与首页 / 搜索页一致：点卡片弹详情框，不跳整页详情。
+    openDetailModal({
+      siteKey: target.siteKey,
+      vodId: target.vodId,
+      title: target.title,
+    });
   };
 
   /**

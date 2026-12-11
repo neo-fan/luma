@@ -17,6 +17,7 @@ import { notify } from "../lib/notify";
 import { log } from "../lib/logger";
 import { usePageState } from "../lib/usePageState";
 import { useAsyncAction } from "../hooks/useAsyncAction";
+import { useAppStore } from "../stores/appStore";
 import type { HistoryItem } from "../types/luma";
 
 interface HistoryPageProps {
@@ -25,6 +26,8 @@ interface HistoryPageProps {
 
 /** 历史页：最近观看的影片 + 进度，点开回到详情页继续播放。 */
 export default function HistoryPage({ navigate }: HistoryPageProps) {
+  // 点卡片弹详情框（与首页/搜索/收藏一致），不跳整页详情。
+  const openDetailModal = useAppStore((s) => s.openDetailModal);
   // 与收藏页同一套策略：先直出上次的列表，再静默刷新，有数据时不闪 Spinner。
   const [items, setItems] = usePageState<HistoryItem[]>("history:items", []);
   const [loading, setLoading] = useState(false);
@@ -123,7 +126,12 @@ export default function HistoryPage({ navigate }: HistoryPageProps) {
       return;
     }
     putDetailSeed(target.siteKey, vodSeedFromRef(item, target));
-    navigate(target);
+    // 与首页 / 搜索 / 收藏一致：点卡片弹详情框，不跳整页详情。
+    openDetailModal({
+      siteKey: target.siteKey,
+      vodId: target.vodId,
+      title: target.title,
+    });
   };
 
   const clearAll = () => {

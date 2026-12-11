@@ -34,6 +34,16 @@ describe("home / search open a detail modal instead of a detail route", () => {
     expect(search).not.toContain('name: "detail"');
   });
 
+  it("Favorites and History open the modal too, not a detail route", () => {
+    for (const file of ["../../src/pages/FavoritesPage.tsx", "../../src/pages/HistoryPage.tsx"]) {
+      const src = read(file);
+      const at = src.indexOf("const openDetail = ");
+      expect(at).toBeGreaterThan(-1);
+      const open = src.slice(at, at + 600);
+      expect(open).toContain("openDetailModal(");
+    }
+  });
+
   it("DetailModal closes before routing to play, and swaps source in place", () => {
     const modal = read("../../src/components/DetailModal.tsx");
     // 切换源（detail）原地换弹框内容，不关弹框跳整页。

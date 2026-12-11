@@ -48,11 +48,11 @@ describe("favorites / history refuse to navigate with half a route", () => {
       const text = source(page);
       expect(text).toContain("if (!target.siteKey || !target.vodId)");
       expect(text).toContain(`缺少片源信息，无法打开`);
-      // 守卫必须在 navigate 之前：先挡住，不把残缺数据交给路由。
+      // 守卫必须在打开详情之前：先挡住，不把残缺数据交给弹框/路由。
       const guardAt = text.indexOf("if (!target.siteKey || !target.vodId)");
-      const navigateAt = text.indexOf("navigate(target)", guardAt);
+      const openAt = text.indexOf("openDetailModal({", guardAt);
       expect(guardAt).toBeGreaterThan(-1);
-      expect(navigateAt).toBeGreaterThan(guardAt);
+      expect(openAt).toBeGreaterThan(guardAt);
       expect(label.length).toBeGreaterThan(0);
     });
   }
