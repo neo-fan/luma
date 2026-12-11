@@ -151,7 +151,7 @@ corepack pnpm build:beta       # beta（app.luma.beta），只在预发布时用
 
 发版就是三件事：本地验证过 → 写 CHANGELOG → 一笔提交 + tag 推上去让 CI 出包。
 
-> **分支前提**：`main` 平时完全禁止直推。发版前必须先临时放开 `main` 保护 → `git merge --ff-only develop` → 收口 → 推提交与 tag → 立即恢复保护 → 把发版提交同步回 `develop`。完整顺序与原因见 `docs/BRANCHING.md` §4；下面只列版本收口本身。
+> **分支前提**：新功能都在 `develop` 上开发，经人工验收后 merge 到 `main`，再在 `main` 上收口打 tag。`main` 保护为"PR 必需 + 管理员可绕过"，发版路径用管理员直推，无需临时开关保护。完整顺序见 `docs/BRANCHING.md` §4；下面只列版本收口本身。
 
 ```bash
 # 1) 本地验证（§2.1 全绿；窗口回归按 §2.2 需要时再做）
