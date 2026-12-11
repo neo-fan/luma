@@ -13,7 +13,6 @@
 @import "./cards.css";
 @import "./feedback.css";
 @import "./detail.css";
-@import "./detail-drawer.css";
 @import "./player.css";
 @import "./player-panels.css";
 @import "./command-palette.css";
@@ -29,7 +28,6 @@
  *   cards.css              海报卡片网格与卡片内部结构
  *   feedback.css           空态 / 加载 / 错误、搜索等待态、toast、确认弹层与分页
  *   detail.css             详情页
- *   detail-drawer.css      详情抽屉（右侧滑出覆盖层）
  *   player.css             播放页与播放器宿主
  *   player-panels.css      手动换源与选集面板
  *   command-palette.css    命令面板（cmdk，Ctrl+K）

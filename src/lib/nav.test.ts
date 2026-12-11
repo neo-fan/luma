@@ -6,40 +6,7 @@
  * 可验证部分（window.history 本身由浏览器保证）。
  */
 import { describe, expect, it } from "vitest";
-import { playTargetHistoryPatch, withDetailBackground, type PlayTarget } from "./nav";
-
-describe("withDetailBackground", () => {
-  const detail = { name: "detail" as const, siteKey: "s", vodId: "1", title: "片名" };
-  const searchPage = { pathname: "/search", search: "?q=%E6%B5%B7%E7%BB%A8", state: null, key: "k1" };
-
-  it("从搜索页进详情时把来源页连同查询串记进背景", () => {
-    const out = withDetailBackground(detail, { title: "片名" }, searchPage) as {
-      title: string;
-      backgroundLocation: { pathname: string; search: string };
-    };
-    expect(out.title).toBe("片名");
-    expect(out.backgroundLocation.pathname).toBe("/search");
-    expect(out.backgroundLocation.search).toBe("?q=%E6%B5%B7%E7%BB%A8");
-  });
-
-  it("详情页换源（detail → detail）不把背景换成详情自己", () => {
-    const previous = { pathname: "/search", search: "?q=x", state: null, key: "k1" };
-    const detailPage = { pathname: "/detail/s/1", search: "", state: { backgroundLocation: previous }, key: "k2" };
-    const out = withDetailBackground(detail, {}, detailPage, previous) as {
-      backgroundLocation: { pathname: string };
-    };
-    expect(out.backgroundLocation.pathname).toBe("/search");
-  });
-
-  it("没有背景（深链）时返回原 state，抽屉回退首页", () => {
-    const out = withDetailBackground(detail, { title: "片名" }, null) as Record<string, unknown>;
-    expect(out).toEqual({ title: "片名" });
-  });
-
-  it("非 detail 目标原样返回", () => {
-    expect(withDetailBackground({ name: "home" }, { keep: 1 }, searchPage)).toEqual({ keep: 1 });
-  });
-});
+import { playTargetHistoryPatch, type PlayTarget } from "./nav";
 
 const target: PlayTarget = {
   siteKey: "py_new",

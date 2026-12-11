@@ -7,7 +7,6 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import AppShell, { useConfigActions } from "./AppShell";
-import DetailDrawer from "./components/DetailDrawer";
 import DetailPage from "./pages/DetailPage";
 import FavoritesPage from "./pages/FavoritesPage";
 import HistoryPage from "./pages/HistoryPage";
@@ -15,9 +14,7 @@ import HomePage from "./pages/HomePage";
 import PlayPage from "./pages/PlayPage";
 import SearchPage from "./pages/SearchPage";
 import SettingsPage from "./pages/SettingsPage";
-import { useEffect, type ReactNode } from "react";
-import { useRoutes, type RouteObject } from "react-router-dom";
-import { BackgroundRoutesContext } from "./lib/backgroundRoutes";
+import { useEffect } from "react";
 import Empty from "./components/Empty";
 import { log } from "./lib/logger";
 import { navBack, navNavigate, type DetailNavState, type PlayerNavState } from "./lib/nav";
@@ -173,67 +170,23 @@ function SearchPageRoute() {
   );
 }
 
-/**
- * 详情页以右侧抽屉覆盖在「打开它之前的页面」上：
- * - URL 仍是 `/detail/:siteKey/:vodId`，刷新 / 前进后退 / 深链照常；
- * - `location.state.backgroundLocation` 记住来源页，由 BackgroundRoutesProvider
- *   渲染作背景；没有背景（深链 / 刷新）时回退到首页。
- * - 抽屉本体是 DetailPage，关抽屉 = `navBack()` 回到来源页。
- */
 function DetailPageRoute() {
   const { siteKey = "", vodId = "" } = useParams();
   const location = useLocation();
-  const { title, backgroundLocation } = (location.state ?? {}) as DetailNavState;
+  const { title } = (location.state ?? {}) as DetailNavState;
   const { sites } = useSiteState();
-  // 有来源页就返回它；深链 / 刷新没有背景时回首页（此时 idx 可能已归零，
-  // navBack 无处可退，关抽屉会卡住）。
-  const close = backgroundLocation
-    ? navBack
-    : () => navNavigate({ name: "home" }, true);
-  // 背景页由 BackgroundRoutesProvider 在 AppShell 层渲染（useRoutes 指定的背景
-  // 路径必须以父路由段开头，放在这里会因为父段是 /detail/... 而报错）。
   return (
-    <DetailDrawer onClose={close} label={`影片详情：${title ?? ""}`}>
-      <DetailPage
-        // 同一路径不同条目（换了影片）必须干净重挂载，避免旧详情状态串页。
-        key={`${location.key}`}
-        siteKey={siteKey}
-        vodId={vodId}
-        title={title}
-        siteName={sites.find((item) => item.key === siteKey)?.name}
-          sites={sites}
-          navigate={navNavigate}
-          onBack={close}
-        />
-      </DetailDrawer>
-  );
-}
-
-/**
- * 详情抽屉的背景页，通过 Context 交给 AppShell 渲染在 Outlet 之前。
- *
- * 关键点：`useRoutes` 必须在路由层级根部（AppShell 的父段为空）调用，传入的
- * 背景路径 `/search`、`/` 才合法；若放到 `/detail/:siteKey/:vodId` 的子路由里，
- * react-router 会拒绝「背景路径不以 /detail/... 开头」。因此这里包在 AppShell
- * 外层，用 Context 把渲染结果传下去。
- */
-function BackgroundRoutesProvider({ children }: { children: ReactNode }) {
-  const location = useLocation();
-  const isDetail = location.pathname.startsWith("/detail/");
-  const bg = (location.state as DetailNavState | null)?.backgroundLocation;
-  // 详情抽屉：有背景就渲染来源页，深链 / 刷新没背景就渲染首页垫底，避免抽屉
-  // 底下空一片。非 detail 时给根路径让 useRoutes 有合法输入，结果丢弃不用。
-  const target =
-    isDetail && bg
-      ? { pathname: bg.pathname, search: bg.search }
-      : isDetail
-        ? { pathname: "/", search: "" }
-        : { pathname: "/__no_background__", search: "" };
-  const rendered = useRoutes(BACKGROUND_ROUTES, target);
-  return (
-    <BackgroundRoutesContext.Provider value={isDetail ? rendered : null}>
-      {children}
-    </BackgroundRoutesContext.Provider>
+    <DetailPage
+      // 同一路径不同条目（换了影片）必须干净重挂载，避免旧详情状态串页。
+      key={`${location.key}`}
+      siteKey={siteKey}
+      vodId={vodId}
+      title={title}
+      siteName={sites.find((item) => item.key === siteKey)?.name}
+      sites={sites}
+      navigate={navNavigate}
+      onBack={navBack}
+    />
   );
 }
 
@@ -304,32 +257,10 @@ function SettingsPageRoute() {
   );
 }
 
-/**
- * 可作「详情抽屉背景」的页面路由。
- *
- * 与 router.children 的区别：不含 detail（会递归）、不含 player / live（播放与
- * 直播是常驻层，抽屉不会在它们上面打开）。用 `useRoutes(BACKGROUND_ROUTES, bg)`
- * 把来源页重新渲染在抽屉底下，保住它的 ?q= 参数与局部状态。
- */
-const BACKGROUND_ROUTES: RouteObject[] = [
-  { path: "/", children: [
-    { index: true, element: <HomePageRoute /> },
-    { path: "search", element: <SearchPageRoute /> },
-    { path: "favorites", element: <FavoritesRoute /> },
-    { path: "history", element: <HistoryRoute /> },
-    { path: "settings", element: <SettingsPageRoute /> },
-    { path: "*", element: <UnknownRoute /> },
-  ] },
-];
-
 export const router = createHashRouter([
   {
     path: "/",
-    element: (
-      <BackgroundRoutesProvider>
-        <AppShell />
-      </BackgroundRoutesProvider>
-    ),
+    element: <AppShell />,
     // 任何子路由的渲染异常都收在这里（AppShell 自身崩了也能接住）。
     errorElement: <RouteError />,
     children: [

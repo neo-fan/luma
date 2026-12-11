@@ -44,55 +44,13 @@ export interface PlayTarget {
 /** replace=true 时替换栈顶，用于同页切换剧集，避免返回键回退到上一集。 */
 export type Navigate = (view: View, replace?: boolean) => void;
 
-/**
- * detail 路由随 history.state 携带的载荷。
- *
- * `backgroundLocation` 是「打开详情抽屉之前所在的页面」（搜索 / 首页 / 收藏…）。
- * detail 以右侧抽屉覆盖在它上面：URL 仍是 `/detail/...`（刷新、前进后退、深链照常），
- * 但 Outlet 渲染的是背景页而不是详情页。没有背景（深链 / 刷新）时回退到首页。
- */
+/** detail 路由随 history.state 携带的载荷。 */
 export interface DetailNavState {
   title?: string;
-  backgroundLocation?: {
-    pathname: string;
-    search: string;
-    state: unknown;
-    key?: string;
-  };
 }
 
 /** player 路由随 history.state 携带的载荷（大字段不进 URL）。 */
 export type PlayerNavState = PlayTarget;
-
-/**
- * 导航到 detail 时，把「当前所在页」记进 state 作抽屉背景。
- *
- * 纯函数便于钉住两条约束：① 只有从非 detail 页进入才更新背景（详情页换源
- * detail → detail 时背景不能变成详情自己）；② 非 detail 目标原样返回。
- * `current`（当前 location）为 null 时不记背景，抽屉回退到首页。
- */
-export function withDetailBackground(
-  view: View,
-  state: unknown,
-  current: { pathname: string; search: string; state: unknown; key?: string } | null,
-  previousBackground?: DetailNavState["backgroundLocation"],
-): unknown {
-  if (view.name !== "detail") {
-    return state;
-  }
-  const isDetail = (path: string) => path.startsWith("/detail/");
-  const background =
-    current && !isDetail(current.pathname)
-      ? {
-          pathname: current.pathname,
-          search: current.search,
-          state: current.state,
-          key: current.key,
-        }
-      : previousBackground;
-  const detailState = (state ?? {}) as DetailNavState;
-  return background ? { ...detailState, backgroundLocation: background } : detailState;
-}
 
 /** 从 `View.player` 取出会话身份（去掉 `name`），单一映射点。 */
 export function toPlayTarget(view: { name: "player" } & PlayTarget): PlayTarget {
