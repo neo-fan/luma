@@ -44,6 +44,16 @@ git push origin develop                # push 触发 checks.yml 门禁
 
 不设 PR 审查、不设必需状态检查：单人项目自审是形式主义，没有实际审查价值；CI 由 push 自动触发，结果在 Actions 可见即可。
 
+### 3.1 何时启用 PR
+
+**当前阶段只有一人维护，不开 PR。** 当出现协作者（第二个有写入权限的人）时，再开启 PR 流程：
+
+- 给 `main` / `develop` 的保护加上 `required_pull_request_reviews` 与必需状态检查 `portable offline gate`；
+- 协作者的改动走短期分支 → PR 到 `develop` → 审查 + CI 通过后合并；
+- `main` 仍只接收验收通过的 `develop`，发版打 tag 的流程不变。
+
+在此之前，任何"先提个 PR 自审"做法都不要做——没有审查对象，只会拖慢开发。
+
 ## 4. 发版流程（验收 → merge → main 打 tag → CI）
 
 完整顺序，仅在人工验收通过后执行：
