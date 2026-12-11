@@ -32,8 +32,6 @@ export default function DetailModal() {
           className="detail-modal"
           aria-label={`影片详情：${target.title ?? ""}`}
           onOpenAutoFocus={(event) => event.preventDefault()}
-          // 点遮罩关闭。用 pointerdown 而不是 click：拖动滚动条到弹框外松手不会误关。
-          onPointerDownOutside={close}
         >
           <Dialog.Title className="sr-only">{target.title || "影片详情"}</Dialog.Title>
           <Dialog.Description className="sr-only">
