@@ -49,4 +49,14 @@ describe("home category switching is inline", () => {
     expect(home).toContain("setCatReload((value) => value + 1)");
     expect(home).toContain("refreshVisible");
   });
+
+  it("opens the filter panel by default and reopens it on site/category switch", () => {
+    const home = read("src/pages/HomePage.tsx");
+    // 进入有筛选定义的分类就展示筛选条件，不再要求先点一次「筛选」入口。
+    expect(home).toContain("useState(true)");
+    expect(home).toContain("filterDefs.length > 0 && filterOpen");
+    // 切站 / 切分类重置选中值时必须重新展开，否则又回到「筛选不见了」。
+    const reset = home.match(/setFilterSel\(\{\}\);\s*setFilterOpen\((true|false)\);/);
+    expect(reset?.[1]).toBe("true");
+  });
 });

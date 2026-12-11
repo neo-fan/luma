@@ -230,8 +230,8 @@ export default function HomePage({
    * 分类时重置——TVBox 的筛选定义与选中值都只对产生它的分类有效。
    */
   const [filterSel, setFilterSel] = useState<Record<string, string>>({});
-  /** 筛选面板默认收起，页头只留一个入口；切站 / 切分类时重置。 */
-  const [filterOpen, setFilterOpen] = useState(false);
+  /** 筛选面板在有筛选定义的分类里默认展开；切站 / 切分类时重置为展开。 */
+  const [filterOpen, setFilterOpen] = useState(true);
   /** 分类 chip 超过 6 个时只露出前 6 个，其余走「更多」。 */
   const [showAllCategories, setShowAllCategories] = useState(false);
   /** 下拉的即时值；真正的 siteKey 由防抖后的 onSiteChange 更新。 */
@@ -571,10 +571,10 @@ export default function HomePage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [siteKey, activeTid, activeExtend]);
 
-  /** 切站 / 切分类时清空筛选选中值（定义与选中值都只对产生它的分类有效）。 */
+  /** 切站 / 切分类时清空筛选选中值并让面板重新展开（定义与选中值都只对产生它的分类有效）。 */
   useEffect(() => {
     setFilterSel({});
-    setFilterOpen(false);
+    setFilterOpen(true);
   }, [siteKey, activeTid]);
 
   const isCategory = activeTid !== "";
