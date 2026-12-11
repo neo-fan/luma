@@ -90,7 +90,7 @@ schema → `src/types/luma.ts` → Rust 序列化（`src-tauri/src/domain/spider
 
 ## 5. 提交与 PR
 
-- **先从 `develop` 切分支，PR 目标是 `develop`**，不要直推 `main` / `develop`（两条长期分支均已保护）。完整的分支模型、命名与发版衔接见 `docs/BRANCHING.md`。
+- **在 `develop` 上开发，验收通过后才合入 `main`**，不要把未验收内容推到 `main`。单人项目不用 PR，完整分支模型见 `docs/BRANCHING.md`。
 - 提交信息用 `type(scope): 摘要`（`feat` / `fix` / `refactor` / `docs` / `test` / `chore` / `ci`），正文写**为什么**改，而不是复述 diff。
 - 一个 PR 只做一件事；顺手修的东西单独提交。
 - PR 描述里写：改动文件清单、跑过的命令与结果、未解决的问题。**没跑对应层面门禁的 PR 会被打回**（日常 `affected.py --run`；跨模块 / 改契约 / 合并前 `check.py`），这比写得难看严重得多。
