@@ -1,0 +1,99 @@
+/* ---------- 详情弹框（首页 / 搜索页选剧） ----------
+   选剧 → 详情弹框（URL 不变）→ 点播放跳播放路由。弹框内容复用整页详情，
+   这里只负责容器：居中、限高、内部滚动、圆角遮罩。 */
+.detail-modal__scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(4, 6, 11, 0.68);
+  backdrop-filter: blur(4px);
+  animation: modal-scrim-in var(--dur) var(--ease-out) both;
+}
+
+/* 高度自适应内容：剧集少时弹框跟着收，不留一大片空；内容多到超过上限才内部滚动。 */
+.detail-modal {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 1001;
+  width: min(92vw, 980px);
+  max-height: min(88vh, 860px);
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-soft);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.5);
+  outline: none;
+  animation: modal-pop-in var(--dur-slow) var(--ease-out) both;
+}
+
+.detail-modal__body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* 弹框里的详情页：撑满弹框高度，滚动落在它自己的 .page-body。 */
+.detail-modal .page {
+  height: 100%;
+}
+
+.detail-modal__close {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel-raised);
+  color: var(--text-soft);
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.detail-modal__close:hover {
+  background: var(--panel-hover);
+  color: var(--text);
+}
+
+@keyframes modal-scrim-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes modal-pop-in {
+  from { opacity: 0; transform: translate(-50%, -50%) scale(0.97); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+
+/* 窄屏：弹框铺满。 */
+@media (max-width: 720px) {
+  .detail-modal {
+    width: 100vw;
+    height: 92vh;
+    border-radius: var(--r-lg) var(--r-lg) 0 0;
+    top: auto;
+    bottom: 0;
+    transform: translateX(-50%);
+  }
+  @keyframes modal-pop-in {
+    from { opacity: 0; transform: translate(-50%, 16px); }
+    to { opacity: 1; transform: translate(-50%, 0); }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .detail-modal,
+  .detail-modal__scrim {
+    animation: none;
+  }
+}

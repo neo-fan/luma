@@ -16,6 +16,7 @@ import Spinner from "./components/Spinner";
 import NavIcon from "./components/NavIcon";
 import CommandPalette from "./components/CommandPalette";
 import PlayerHost from "./components/player/PlayerHost";
+import DetailModal from "./components/DetailModal";
 import { Toaster } from "sonner";
 import { notify } from "./lib/notify";
 import { NOTICE_TTL } from "./lib/notice";
@@ -269,6 +270,16 @@ export default function AppShell() {
     });
     return () => window.cancelAnimationFrame(frame);
   }, [location.key, scrollHost]);
+
+  /**
+   * 弹框兜底：详情弹框打开期间，只要路由真的变了（播放 / 浏览器前进后退 / 深链），
+   * 立刻关掉它，避免「弹框盖在播放页上」的叠层。注意只在 pathname 变化时触发——
+   * 弹框自身的导航包装已先关弹框，这里是第二条保险。
+   */
+  const closeDetailModal = useAppStore((s) => s.closeDetailModal);
+  useEffect(() => {
+    closeDetailModal();
+  }, [location.pathname, closeDetailModal]);
 
   /** 进入 detail 时记住来源分区，供侧栏高亮跟随（换源 detail→detail 保留）。 */
   const detailFromRef = useRef<string | undefined>(undefined);
@@ -680,6 +691,8 @@ export default function AppShell() {
             rNav("/", { replace: true });
           }}
         />
+        {/* 详情弹框：首页/搜索页选剧后覆盖在原页上，点播放才跳播放路由。 */}
+        <DetailModal />
         <Toaster
           theme="dark"
           /* 右下角：右上角是每页的页头工具条（换源 / 刷新 / 收藏 / 搜索），

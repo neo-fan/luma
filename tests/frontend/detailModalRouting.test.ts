@@ -1,0 +1,46 @@
+/**
+ * 选剧 → 详情弹框 → 播放的路由契约。
+ *
+ * 2026-12-11 需求：首页 / 搜索页点影片不跳整页详情路由，而是弹出详情框；
+ * 弹框里点播放才跳播放路由。这样 URL 只有「原页 → 播放」一跳，不再经过
+ * `/detail`，路由保持干净。收藏 / 历史 / 深链仍走整页详情。
+ *
+ * 这里用源码契约钉住两个关键点，防止以后有人把卡片入口改回 navigate("detail")。
+ */
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, resolve } from "node:path";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const read = (p: string) => readFileSync(resolve(here, p), "utf8");
+
+describe("home / search open a detail modal instead of a detail route", () => {
+  it("HomePage opens the modal, not a detail route", () => {
+    const home = read("../../src/pages/HomePage.tsx");
+    const start = home.indexOf("const openVod");
+    const open = home.slice(start, start + 700);
+    expect(open).toContain("openDetailModal(");
+    expect(home).not.toContain('name: "detail"');
+  });
+
+  it("SearchPage opens the modal, not a detail route", () => {
+    const search = read("../../src/pages/SearchPage.tsx");
+    const at = search.indexOf("putDetailSeed(hit.siteKey");
+    expect(at).toBeGreaterThan(-1);
+    const open = search.slice(at, at + 400);
+    expect(open).toContain("openDetailModal(");
+    // 整页上没有残留的 detail 路由跳转。
+    expect(search).not.toContain('name: "detail"');
+  });
+
+  it("DetailModal closes before routing to play, and swaps source in place", () => {
+    const modal = read("../../src/components/DetailModal.tsx");
+    // 切换源（detail）原地换弹框内容，不关弹框跳整页。
+    expect(modal).toContain('view.name === "detail"');
+    expect(modal).toContain("openDetailModal(");
+    // 其余导航先关弹框再路由。
+    expect(modal).toContain("onClose();");
+    expect(modal).toContain("navNavigate(view, replace)");
+  });
+});

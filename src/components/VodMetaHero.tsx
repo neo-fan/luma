@@ -1,5 +1,5 @@
 import { createElement, useLayoutEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import Icon from "./Icon";
 import { useProxiedImage } from "../hooks/useProxiedImage";
 import { plainText } from "../lib/format";
@@ -181,8 +181,15 @@ export default function VodMetaHero({
       </button>
     ) : null;
 
+  // 详情 hero 用海报自身做模糊背景（CSS ::before 读取 --hero-poster），
+  // 让头部有「电影感」的渐变氛围，而不是一块孤立灰卡片。播放页不设，避免影响。
+  const heroStyle =
+    variant === "detail" && poster.src
+      ? ({ "--hero-poster": `url("${poster.src}")` } as CSSProperties)
+      : undefined;
+
   return (
-    <div className={style.root} data-douban={source}>
+    <div className={style.root} data-douban={source} style={heroStyle}>
       <div className={style.poster}>
         {hasPoster ? (
           <img

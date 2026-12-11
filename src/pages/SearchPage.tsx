@@ -25,6 +25,7 @@ import {
   removeSearchHistory,
 } from "../lib/searchHistory";
 import { publishSearchResults } from "../lib/sourceCache";
+import { useAppStore } from "../stores/appStore";
 import { classifyFailure, groupFailures } from "../lib/failureReason";
 import { log } from "../lib/logger";
 import type { Site, VodInfo } from "../types/luma";
@@ -71,6 +72,8 @@ export default function SearchPage({
   navigate,
   initialKeyword,
 }: SearchPageProps) {
+  // 选剧 → 详情弹框（不跳路由）；弹框里点播放才跳播放路由。
+  const openDetailModal = useAppStore((s) => s.openDetailModal);
   // P2: jar sites are dispatchable now. Keep them selectable so a failing
   // source shows its reason instead of silently disappearing from the list.
   const selectableSites = sites.filter((item) => item.enabled);
@@ -1045,13 +1048,12 @@ export default function SearchPage({
                 remarks={hit.vod.vod_remarks}
                 sub={hit.siteName}
                 onOpen={() => {
-                  // 搜索结果已经带着片名/海报/年份/豆瓣 id：直接交给详情页做首帧。
+                  // 搜索结果已经带着片名/海报/年份/豆瓣 id：直接交给详情框做首帧。
+                  // 弹框里点播放才跳播放路由，不再先跳一次整页详情。
                   putDetailSeed(hit.siteKey, hit.vod);
-                  navigate({
-                    name: "detail",
+                  openDetailModal({
                     siteKey: hit.siteKey,
                     vodId: String(hit.vod.vod_id),
-                    // 带上片名：详情还没回来就能启动后台换源预取。
                     title: hit.vod.vod_name,
                   });
                 }}

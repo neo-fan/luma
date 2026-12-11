@@ -1,6 +1,7 @@
 /* ---------- 详情 ---------- */
 
 .detail-hero {
+  position: relative;
   display: flex;
   gap: 28px;
   padding: 22px;
@@ -8,6 +9,44 @@
   border-radius: var(--r-lg);
   background: var(--panel);
   box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+
+/* 沉浸式头部：用影片海报自身做模糊背景 + 由上到下的深色渐变，让顶部长在
+   页面背景上，而不是一块突兀的灰卡片。没有海报（--hero-poster 缺省）时不渲染
+   伪元素，退回原来的纯色面板。 */
+.detail-hero[style*="--hero-poster"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background-image: var(--hero-poster);
+  background-size: cover;
+  background-position: center 22%;
+  filter: blur(30px) saturate(1.2) brightness(0.62);
+  transform: scale(1.25);
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.detail-hero[style*="--hero-poster"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--bg) 30%, transparent) 0%,
+    color-mix(in srgb, var(--panel) 82%, transparent) 55%,
+    var(--panel) 100%
+  );
+  pointer-events: none;
+}
+
+/* 内容浮在氛围层之上。 */
+.detail-hero > * {
+  position: relative;
+  z-index: 1;
 }
 
 .detail-poster {

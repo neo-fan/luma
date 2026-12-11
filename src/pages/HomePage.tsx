@@ -32,6 +32,7 @@ import {
   type LruStore,
 } from "../lib/listLimits";
 import { usePageState } from "../lib/usePageState";
+import { useAppStore } from "../stores/appStore";
 import type { HomeResult, ResultPage, Site, VodInfo } from "../types/luma";
 
 interface HomePageProps {
@@ -174,6 +175,8 @@ export default function HomePage({
   isDefaultSite,
   navigate,
 }: HomePageProps) {
+  // 选剧 → 详情弹框（不跳路由）；弹框里点播放才跳播放路由。
+  const openDetailModal = useAppStore((s) => s.openDetailModal);
   // 首页推荐内容按站点保留，返回首页时直接出结果；只留最近 6 个站点，
   // 避免 73 个站点各存一份 HomeResult（含整张推荐列表）把 renderer 撑大。
   const favoriteSites = useFavoriteSites();
@@ -597,19 +600,21 @@ export default function HomePage({
   const railItems = list.length > HERO_COUNT ? list.slice(HERO_COUNT) : [];
   const siteLabel = site?.name ?? siteKey;
 
-  /** 推荐区头图/横排与分类区卡片共用同一个进详情入口。 */
+  /**
+   * 推荐区头图/横排与分类区卡片共用同一个入口：点影片弹出详情框（含剧集）。
+   * 不跳整页详情路由——弹框里点播放才跳播放路由，首页到播放只剩一跳。
+   * 卡片实体先交给 handoff，弹框首帧不必等 detailContent。
+   */
   const openVod = useCallback(
     (vod: VodInfo) => {
-      // 手上的卡片直接交给详情页做首帧，落地不必先等 detailContent。
       putDetailSeed(siteKey, vod);
-      navigate({
-        name: "detail",
+      openDetailModal({
         siteKey,
         vodId: String(vod.vod_id),
         title: vod.vod_name,
       });
     },
-    [navigate, siteKey],
+    [openDetailModal, siteKey],
   );
 
   /**

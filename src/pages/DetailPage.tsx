@@ -672,8 +672,16 @@ export default function DetailPage({
   const [bootPlaying, setBootPlaying] = useState(false);
   const bootPlayingRef = useRef(false);
   const bootAliveRef = useRef(true);
-  useEffect(() => () => {
-    bootAliveRef.current = false;
+  useEffect(() => {
+    // 挂载时把两个 ref 复位到「可点播放」的初始态，卸载时只标记 alive=false。
+    // 只在 cleanup 写 false 的话，React.StrictMode（dev 下 mount→unmount→mount）
+    // 会把 bootAliveRef 永久留在 false：重挂载不重置，点播放被
+    // `if (!bootAliveRef.current) return` 静默拦下，按钮卡在「正在打开播放器…」。
+    // 正式构建没有 StrictMode 才一直没暴露。
+    bootAliveRef.current = true;
+    return () => {
+      bootAliveRef.current = false;
+    };
   }, []);
   /** 复位必须同时清 ref 与 state：只清一个会把按钮永久锁死。 */
   const resetBoot = useCallback(() => {

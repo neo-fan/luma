@@ -87,12 +87,28 @@ interface AppStore {
    * 侧栏图标据此显示一个小圆点，告诉用户「它还在响、切回去还能接上」。
    */
   mediaPlaying: { vod: boolean; live: boolean };
+  /**
+   * 详情弹框：首页 / 搜索页点影片时，不跳整页路由，而是弹出一个覆盖当前页的
+   * 详情框（含剧集）。弹框里点播放才跳播放路由——搜索/首页到播放的路由因此
+   * 只剩「原页 → 播放」一跳，不再经过独立的详情路由。收藏 / 历史 / 深链仍走
+   * `/detail/:siteKey/:vodId` 整页详情。
+   */
+  detailModal: DetailModalTarget | null;
   setCache: (cache: SiteCache | null) => void;
   setPreferredSite: (key: string) => void;
   setSidebarCollapsed: (value: boolean) => void;
   toggleSidebar: () => void;
   openPlaySession: (session: PlaySession) => void;
   setMediaPlaying: (kind: "vod" | "live", playing: boolean) => void;
+  openDetailModal: (target: DetailModalTarget) => void;
+  closeDetailModal: () => void;
+}
+
+/** 详情弹框要展示的影片身份（与 detail 路由参数同形）。 */
+export interface DetailModalTarget {
+  siteKey: string;
+  vodId: string;
+  title?: string;
 }
 
 /**
@@ -115,6 +131,13 @@ export const useAppStore = create<AppStore>((set, get) => ({
   sidebarCollapsed: readSidebarCollapsed(),
   playSession: null,
   mediaPlaying: { vod: false, live: false },
+  detailModal: null,
+  openDetailModal: (target) => {
+    set({ detailModal: target });
+  },
+  closeDetailModal: () => {
+    set({ detailModal: null });
+  },
   setMediaPlaying: (kind, playing) => {
     const current = get().mediaPlaying;
     if (current[kind] === playing) {
