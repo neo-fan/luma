@@ -2,6 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import DetailPage from "../pages/DetailPage";
 import { useAppStore, useSiteState, type DetailModalTarget } from "../stores/appStore";
 import { navNavigate, type View } from "../lib/nav";
+import Icon from "./Icon";
 
 /**
  * 影片详情弹框：首页 / 搜索页点影片时覆盖在原页上弹出，内容就是整页详情的那一套
@@ -26,18 +27,29 @@ export default function DetailModal() {
   return (
     <Dialog.Root open onOpenChange={(next) => { if (!next) close(); }}>
       <Dialog.Portal>
-        <Dialog.Overlay className="detail-modal__scrim" />
+        <Dialog.Overlay className="detail-modal__scrim" onClick={close} />
         <Dialog.Content
           className="detail-modal"
           aria-label={`影片详情：${target.title ?? ""}`}
           onOpenAutoFocus={(event) => event.preventDefault()}
+          // 点遮罩关闭。用 pointerdown 而不是 click：拖动滚动条到弹框外松手不会误关。
+          onPointerDownOutside={close}
         >
           <Dialog.Title className="sr-only">{target.title || "影片详情"}</Dialog.Title>
           <Dialog.Description className="sr-only">
-            选中剧集后点播放进入播放页，按 Esc 或点右上角关闭返回。
+            选中剧集后点播放进入播放页，按 Esc、点右上角关闭或点遮罩返回。
           </Dialog.Description>
-          {/* 关闭入口复用 DetailPage 页头的返回按钮（onBack=close），不再额外画
-              一个 X——两个关闭按钮并排就是重复。 */}
+          {/* 弹框的关闭是「原地消失」，用右上角 ×，而不是页头那种「返回」箭头
+              （那会让人以为要退回上一页）。DetailPage 传 hideBack 让出页头返回位。 */}
+          <button
+            type="button"
+            className="detail-modal__close"
+            onClick={close}
+            aria-label="关闭"
+            title="关闭（Esc）"
+          >
+            <Icon name="close" />
+          </button>
           <div className="detail-modal__body">
             <DetailPageRouteContent target={target} onClose={close} sites={sites} />
           </div>
@@ -85,6 +97,7 @@ function DetailPageRouteContent({
       sites={sites}
       navigate={navigate}
       onBack={onClose}
+      hideBack
     />
   );
 }

@@ -44,6 +44,20 @@ describe("home / search open a detail modal instead of a detail route", () => {
     }
   });
 
+  it("modal has no 返回 arrow, uses an explicit close button instead", () => {
+    const modal = read("../../src/components/DetailModal.tsx");
+    // 弹框是覆盖层：关闭是「原地消失」，不是「导航后退」——不能给返回箭头。
+    expect(modal).toContain("hideBack");
+    expect(modal).toContain('className="detail-modal__close"');
+    expect(modal).toContain('aria-label="关闭"');
+    // 点遮罩也要能关。
+    expect(modal).toContain("onClick={close}");
+    // 整页详情仍保留返回（DetailPage 默认 hideBack=false）。
+    const page = read("../../src/pages/DetailPage.tsx");
+    expect(page).toContain("hideBack = false");
+    expect(page).toContain('name="back"');
+  });
+
   it("DetailModal closes before routing to play, and swaps source in place", () => {
     const modal = read("../../src/components/DetailModal.tsx");
     // 切换源（detail）原地换弹框内容，不关弹框跳整页。

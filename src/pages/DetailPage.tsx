@@ -58,6 +58,14 @@ interface DetailPageProps {
   sites: Site[];
   navigate: Navigate;
   onBack: () => void;
+  /**
+   * 弹框场景下不渲染页头的「返回」按钮。
+   *
+   * 弹框是覆盖层，关闭是「原地消失」而不是「导航后退」——放一个返回箭头会让
+   * 用户以为要退回上一页，语义是错的。弹框由自己的右上角关闭按钮 / 遮罩 / Esc
+   * 负责关闭（DetailModal 提供），这里只把页头的返回让出去。
+   */
+  hideBack?: boolean;
 }
 
 /**
@@ -98,17 +106,22 @@ function DetailHeader({
   siteName,
   cacheLabel,
   actions,
+  hideBack = false,
 }: {
   back: () => void;
   siteKey: string;
   siteName?: string;
   cacheLabel?: string;
   actions?: ReactNode;
+  /** 弹框里不画「返回」（关闭由弹框自己的 × / 遮罩 / Esc 承担）。 */
+  hideBack?: boolean;
 }) {
   return (
     <header className="page-head">
       <div className="page-head__main">
-        <IconButton name="back" label="返回" onClick={back} />
+        {hideBack ? null : (
+          <IconButton name="back" label="返回" onClick={back} />
+        )}
         <span className="detail-source" title={siteKey}>
           当前源：{siteName || siteKey}
         </span>
@@ -135,6 +148,7 @@ export default function DetailPage({
   sites,
   navigate,
   onBack,
+  hideBack = false,
 }: DetailPageProps) {
   const detailKey = cacheKeys.detail(siteKey, vodId);
   /**
@@ -775,7 +789,12 @@ export default function DetailPage({
   if (loading && !vod) {
     return (
       <section className="page">
-        <DetailHeader back={onBack} siteKey={siteKey} siteName={siteName} />
+        <DetailHeader
+          back={onBack}
+          hideBack={hideBack}
+          siteKey={siteKey}
+          siteName={siteName}
+        />
         <div className="page-body">
           {/* 骨架复刻真实版式：从收藏 / 历史点进来时，等待期间就能看出
               「马上出现的是海报 + 简介 + 剧集」，而不是一片空白里转个圈。
@@ -825,6 +844,7 @@ export default function DetailPage({
       <section className="page">
         <DetailHeader
           back={onBack}
+          hideBack={hideBack}
           siteKey={siteKey}
           siteName={siteName}
           actions={
@@ -1039,6 +1059,7 @@ export default function DetailPage({
     <section className="page">
       <DetailHeader
         back={onBack}
+        hideBack={hideBack}
         siteKey={siteKey}
         siteName={siteName}
         cacheLabel={cacheLabel}
