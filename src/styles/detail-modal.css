@@ -50,25 +50,55 @@
   flex: 1 1 auto;
   min-height: 0;
   height: auto;
-  --page-pad-t: 18px;
-  --page-pad-x: 24px;
+  --page-pad-t: var(--dm-pad-t);
+  --page-pad-x: var(--dm-pad-x);
+  /* 海报宽度跟随弹框断点：大屏 210，逐档收窄，避免窄窗里海报占掉半个面板。 */
+  --cover-w-hero: var(--dm-poster);
 }
 
+/* 响应式参数：一处定义、下面按断点覆盖，避免每条规则各写一遍数字。 */
+.detail-modal {
+  --dm-pad-x: 24px;
+  --dm-pad-t: 18px;
+  --dm-poster: 210px;
+  --dm-hero-gap: 24px;
+  --dm-hero-pad: 20px;
+}
+
+/* hero 与剧集网格跟着参数走（整页仍用各自默认值，只有弹框内覆盖）。 */
+.detail-modal .detail-hero {
+  gap: var(--dm-hero-gap);
+  padding: var(--dm-hero-pad);
+}
+
+/* 底部留白：整页 64px 在弹框里太空，收到 24px，剧集贴底更紧凑。 */
+.detail-modal .page-body {
+  padding-bottom: 24px;
+}
+
+/* 页头右侧让出关闭按钮的位置：space-between 把换源/刷新顶到最右，会和
+   absolute 的 × 叠在一起。留 44px（× 占右侧 14~46）后两者不碰。 */
+.detail-modal .page-head {
+  padding-right: 44px;
+}
+
+/* 关闭按钮与换源 / 刷新同一套图标风格（无边框、hover 才显底），
+   避免右上角「一个圆底按钮 + 两个裸图标」显得挤、不统一。 */
 .detail-modal__close {
   position: absolute;
-  top: 12px;
-  right: 14px;
+  top: 15px;
+  right: 12px;
   z-index: 2;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   padding: 0;
-  border: 1px solid var(--border);
+  border: none;
   border-radius: var(--r-md);
-  background: var(--panel-raised);
-  color: var(--text-soft);
+  background: transparent;
+  color: var(--muted);
   cursor: pointer;
   transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
 }
@@ -76,6 +106,11 @@
 .detail-modal__close:hover {
   background: var(--panel-hover);
   color: var(--text);
+}
+
+.detail-modal__close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 @keyframes modal-scrim-in {
@@ -88,19 +123,57 @@
   to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 }
 
-/* 窄屏：弹框铺满。 */
+/* 中等宽度：海报收窄、内距收紧，一屏能多放内容。 */
+@media (max-width: 960px) {
+  .detail-modal {
+    --dm-pad-x: 18px;
+    --dm-pad-t: 14px;
+    --dm-poster: 168px;
+    --dm-hero-gap: 18px;
+    --dm-hero-pad: 16px;
+    width: min(96vw, 1120px);
+  }
+  .detail-modal .episode-grid {
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  }
+}
+
+/* 窄屏：弹框做成贴底整宽面板（全屏感），海报再收一档。 */
 @media (max-width: 720px) {
   .detail-modal {
+    --dm-pad-x: 14px;
+    --dm-pad-t: 12px;
+    --dm-poster: 140px;
+    --dm-hero-gap: 14px;
+    --dm-hero-pad: 14px;
     width: 100vw;
-    height: 92vh;
+    max-height: 92vh;
     border-radius: var(--r-lg) var(--r-lg) 0 0;
     top: auto;
     bottom: 0;
     transform: translateX(-50%);
   }
+  .detail-modal .episode-grid {
+    grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  }
   @keyframes modal-pop-in {
     from { opacity: 0; transform: translate(-50%, 16px); }
     to { opacity: 1; transform: translate(-50%, 0); }
+  }
+}
+
+/* 极窄（分屏 / 小窗）：hero 竖排，海报缩小居中，信息区占满整宽，
+   否则 140px 海报 + 信息区在 400px 级宽度里两列都挤成细条。 */
+@media (max-width: 560px) {
+  .detail-modal .detail-hero {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .detail-modal .detail-poster {
+    flex: 0 0 auto;
+    align-self: center;
+    width: 132px;
+    max-width: 45%;
   }
 }
 
