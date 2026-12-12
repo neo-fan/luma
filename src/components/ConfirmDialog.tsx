@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
+import IconButton from "./IconButton";
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -63,6 +64,14 @@ export default function ConfirmDialog({
             }}
           >
             <div className="confirm" role="alertdialog" aria-modal="true" aria-label={title}>
+              {/* 与详情弹框 / 换源面板统一：右上角 × 也是关闭出口之一。 */}
+              <IconButton
+                name="close"
+                label="关闭"
+                size="sm"
+                className="confirm__close"
+                onClick={onCancel}
+              />
               <h2 className="confirm__title">{title}</h2>
               <p className="confirm__message">{message}</p>
               <div className="confirm__actions">

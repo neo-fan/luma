@@ -235,9 +235,11 @@ export default function DetailPage({
   const [recoveryNotice] = useState(() => pendingRecoveryNotice);
   // dev StrictMode 会把 useState 初始化器跑两次：不能在初始化器里清空，否则
   // 第二次挂载读到 null、提示直接消失。改到 effect 里清（幂等，跑两次无碍）。
+  // 跨源自动恢复属于「自动动作的结果」，统一走 toast，不再占页面顶部一行。
   useEffect(() => {
     if (recoveryNotice) {
       pendingRecoveryNotice = null;
+      notify.success(recoveryNotice);
     }
   }, [recoveryNotice]);
   // 历史进度刚在播放页写过，必须每次回到详情重新读，不能缓存成旧值。
@@ -1082,9 +1084,6 @@ export default function DetailPage({
       />
 
       <div className="page-body">
-        {recoveryNotice ? (
-          <p className="tip tip--ok">{recoveryNotice}</p>
-        ) : null}
         {error ? (
           // 有内容（交接实体或上一次的缓存）但请求失败：保留画面，只报错。
           <ErrorBar

@@ -723,6 +723,7 @@
 /* ---------- 确认弹层（替代原生 confirm） ---------- */
 
 .confirm {
+  position: relative;
   width: min(420px, 100%);
   padding: 22px 24px 20px;
   border: 1px solid var(--border-strong);
@@ -732,8 +733,17 @@
   animation: overlay-in var(--dur) var(--ease);
 }
 
+/* 右上角关闭：与详情弹框 / 换源面板一致的三出口（× / Esc / 遮罩）。 */
+.confirm__close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+
 .confirm__title {
   margin: 0 0 8px;
+  /* 给右上角 × 让位，标题长时不压在关闭按钮下。 */
+  padding-right: 32px;
   font-size: var(--fs-h2);
   font-weight: var(--fw-semibold);
   letter-spacing: -0.01em;

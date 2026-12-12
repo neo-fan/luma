@@ -3,14 +3,12 @@ import { useEffect, useState } from "react";
 import type { Navigate } from "../lib/nav";
 import AsyncBoundary from "../components/AsyncBoundary";
 import ConfirmDialog from "../components/ConfirmDialog";
-import Icon from "../components/Icon";
 import IconButton from "../components/IconButton";
-import PlayButton from "../components/PlayButton";
+import HistoryRow from "../components/HistoryRow";
 import GoHomeButton from "../components/GoHomeButton";
-import VodCard from "../components/VodCard";
 import { api, errorMessage } from "../lib/invoke";
 import { backfillCovers, mergeMeta } from "../lib/coverBackfill";
-import { historyCoverMeta, historySubtitle } from "../lib/history";
+import { historySubtitle } from "../lib/history";
 import { detailTargetFor, vodSeedFromRef } from "../lib/playbackTarget";
 import { putDetailSeed } from "../lib/handoff";
 import { notify } from "../lib/notify";
@@ -116,6 +114,26 @@ export default function HistoryPage({ navigate }: HistoryPageProps) {
    */
   const shown = items.filter((item) => item.siteKey !== "live");
 
+  /**
+   * 直接续播：历史行里存着上次的 playUrl，有就直接进播放页，不绕详情。
+   * 没有播放串（老记录 / 源已失效）才回落到详情弹框重新选集。
+   */
+  const resumePlay = (item: HistoryItem) => {
+    if (!item.playUrl) {
+      openDetail(item);
+      return;
+    }
+    navigate({
+      name: "player",
+      siteKey: item.siteKey,
+      vodId: item.vodId,
+      vodName: item.name,
+      playUrl: item.playUrl,
+      episodeName: item.episodeName ?? "",
+      playFrom: item.playFrom,
+    });
+  };
+
   /** 进详情前把这一行的片名/封面交出去，详情页首帧不用等 detailContent。 */
   const openDetail = (item: HistoryItem) => {
     const target = detailTargetFor(item, items);
@@ -182,14 +200,10 @@ export default function HistoryPage({ navigate }: HistoryPageProps) {
           onRetry={() => setReload((value) => value + 1)}
           emptyAction={<GoHomeButton navigate={navigate} />}
         >
-          <div className="vod-grid">
+          <div className="history-list">
             {shown.map((item) => {
               const key = `${item.siteKey}-${item.vodId}`;
-              // 线路名与集数名来自播放页写入：换过源 / 换过线路后，
-              // 用户能一眼看出上次是从哪条线看到第几集 —— 这些压在封面底部，
-              // 标题行只留片名（见 historyCoverMeta 的注释）。
-              const meta = historyCoverMeta(item);
-              // 已看进度（百分比）：拿不到时长时记为 0，按钮只显示灰底轨。
+              // 已看进度（百分比）：拿不到时长时记为 0，进度条不画。
               const watched =
                 item.durationMs && item.durationMs > 0
                   ? Math.min(
@@ -200,44 +214,17 @@ export default function HistoryPage({ navigate }: HistoryPageProps) {
                     )
                   : 0;
               return (
-                <div className="fav-item" key={key}>
-                  {item.favorite ? (
-                    <span
-                      className="fav-item__star"
-                      title="已收藏"
-                      aria-label="已收藏"
-                    >
-                      <Icon name="star" size={14} />
-                    </span>
-                  ) : null}
-                  <PlayButton
-                    percent={watched}
-                    label={
-                      watched > 0 ? `继续播放（已看 ${watched}%）` : "播放"
-                    }
-                    onPlay={() => openDetail(item)}
-                  />
-                  <VodCard
-                    title={item.name}
-                    pic={item.pic}
-                    remarks={item.remarks}
-                    resolution={item.resolution || undefined}
-                    coverMeta={meta}
-                    hint={historySubtitle(item)}
-                    doubanTitle={item.name}
-                    onOpen={() => openDetail(item)}
-                  />
-                  <button
-                    type="button"
-                    className="fav-remove"
-                    title="删除这条历史"
-                    aria-label="删除这条历史"
-                    disabled={busyKey === key}
-                    onClick={() => void remove(item)}
-                  >
-                    <Icon name="close" />
-                  </button>
-                </div>
+                <HistoryRow
+                  key={key}
+                  item={item}
+                  watched={watched}
+                  subtitle={historySubtitle(item)}
+                  doubanTitle={item.name}
+                  onResume={() => resumePlay(item)}
+                  onOpen={() => openDetail(item)}
+                  onRemove={() => void remove(item)}
+                  removing={busyKey === key}
+                />
               );
             })}
           </div>

@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import AppSelect from "../components/AppSelect";
 import ErrorBar from "../components/ErrorBar";
+import { notify } from "../lib/notify";
 import ConfigImportSection from "../components/settings/ConfigImportSection";
 import ConfigListSection from "../components/settings/ConfigListSection";
 import DiagnosticSection from "../components/settings/DiagnosticSection";
@@ -29,7 +30,7 @@ interface SettingsPageProps {
   onConfigRemoved: (id: string) => void;
 }
 
-/** 左侧目录项：id 同时是滚动锚点。 */
+/** 分段目录项：id 同时是滚动锚点。 */
 const SECTIONS: { id: string; label: string }[] = [
   { id: "s-import", label: "导入订阅" },
   { id: "s-ghproxy", label: "GitHub 加速" },
@@ -44,12 +45,13 @@ const SECTIONS: { id: string; label: string }[] = [
 ];
 
 /**
- * 设置页只做编排：持有跨 section 共享的 error / notice，把导入、配置管理、反代、
+ * 设置页只做编排：持有跨 section 共享的 error，成功提示统一走 toast（handleNotice），把导入、配置管理、反代、
  * 站点体检、诊断、存储清理各自拆成独立 section 组件（见 components/settings/*），
  * 每个 section 自管自己的加载/错误状态，互不耦合。
  *
- * 左侧 180px 吸顶目录（DSH 规格的 SettingNav）：设置页现在有 9 个 block、
- * 纵向超过两屏，目录让「存储与清理 / 诊断」这类深处的 section 一次可达。
+ * 顶部横排分段目录：设置页有 10 个 block、纵向超过两屏，目录让「存储与清理 /
+ * 诊断」这类深处的 section 一次可达。外层侧栏已是竖排菜单，这里再做一列竖排
+ * 会形成双列菜单、两处「设置」同时高亮，所以改成一行吸顶 chip，可横向滚动。
  *
  * 「豆瓣信息」是唯一不单独建 components/settings/* 的 section：它的状态只有
  * 三个 localStorage 字段（见 `src/lib/doubanSettings.ts`），拆组件反而要为它
@@ -62,7 +64,12 @@ export default function SettingsPage({
   onConfigRemoved,
 }: SettingsPageProps) {
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  /** 各 section 的成功提示统一走 toast（与收藏等动作结果一致），不再用行内 tip。 */
+  const handleNotice = (message: string) => {
+    if (message) {
+      notify.success(message);
+    }
+  };
   // 导入 / 切换 / 删除配置后 +1，驱动需要重新拉取数据的 section 刷新。
   const [reload, setReload] = useState(0);
   const bumpReload = () => setReload((value) => value + 1);
@@ -107,7 +114,7 @@ export default function SettingsPage({
       node: (
         <ConfigImportSection
           onImported={onImported}
-          onNotice={setNotice}
+          onNotice={handleNotice}
           onError={setError}
           onReload={bumpReload}
         />
@@ -119,7 +126,7 @@ export default function SettingsPage({
         <GhProxySection
           reload={reload}
           onImported={onImported}
-          onNotice={setNotice}
+          onNotice={handleNotice}
           onError={setError}
         />
       ),
@@ -131,7 +138,7 @@ export default function SettingsPage({
           activeConfigId={activeConfigId}
           onImported={onImported}
           onConfigRemoved={onConfigRemoved}
-          onNotice={setNotice}
+          onNotice={handleNotice}
           onError={setError}
           reload={reload}
           onReload={bumpReload}
@@ -230,7 +237,7 @@ export default function SettingsPage({
     { id: "s-diagnostic", node: <DiagnosticSection reload={reload} /> },
     {
       id: "s-storage",
-      node: <StorageSection onError={setError} onNotice={setNotice} />,
+      node: <StorageSection onError={setError} onNotice={handleNotice} />,
     },
     { id: "s-update", node: <UpdateSection /> },
   ];
@@ -281,6 +288,25 @@ export default function SettingsPage({
     return () => scroller.removeEventListener("scroll", onScroll);
   }, []);
 
+  // 横排目录可横向滚动：高亮项跟着滚动位置换，滚出视野时把它带回来
+  // （只滚目录自身，不动页面滚动位置）。
+  useEffect(() => {
+    const nav = document.querySelector<HTMLElement>(".settings-nav");
+    const active = nav?.querySelector<HTMLElement>(
+      ".settings-nav__item.is-active",
+    );
+    if (!nav || !active) {
+      return;
+    }
+    const left = active.offsetLeft - nav.offsetLeft;
+    if (
+      left < nav.scrollLeft ||
+      left + active.offsetWidth > nav.scrollLeft + nav.clientWidth
+    ) {
+      nav.scrollTo({ left: Math.max(0, left - 16), behavior: "smooth" });
+    }
+  }, [activeId]);
+
   return (
     <section className="page">
       <header className="page-head">
@@ -289,10 +315,9 @@ export default function SettingsPage({
 
       <div className="page-body">
         {error ? <ErrorBar message={error} /> : null}
-        {notice ? <p className="tip tip--ok">{notice}</p> : null}
 
         <div className="settings-layout">
-          <nav className="settings-nav" aria-label="设置目录">
+          <nav className="settings-nav" aria-label="设置分区">
             {SECTIONS.map((item) => (
               <button
                 key={item.id}

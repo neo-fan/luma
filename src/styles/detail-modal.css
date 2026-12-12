@@ -7,7 +7,7 @@
   /* 900/901：高于侧栏(40)与内容层，低于换源/确认弹层的 .overlay(1000) 与命令面板(1200)。
      详情弹框内会再唤起「手动换源」面板（.overlay 1000），层级必须让出——否则面板
      被弹框整个盖住，表现为「点换源没反应」。 */
-  z-index: 900;
+  z-index: var(--z-dialog);
   background: rgba(4, 6, 11, 0.68);
   backdrop-filter: blur(4px);
   animation: modal-scrim-in var(--dur) var(--ease-out) both;
@@ -21,7 +21,7 @@
   position: fixed;
   top: 50%;
   left: 50%;
-  z-index: 901;
+  z-index: calc(var(--z-dialog) + 1);
   width: min(94vw, 1120px);
   max-height: min(90vh, 900px);
   transform: translate(-50%, -50%);

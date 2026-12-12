@@ -2,6 +2,7 @@ import { Star } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Navigate } from "../lib/nav";
 import AsyncBoundary from "../components/AsyncBoundary";
+import ConfirmDialog from "../components/ConfirmDialog";
 import FavStar from "../components/FavStar";
 import GoHomeButton from "../components/GoHomeButton";
 import PlayButton from "../components/PlayButton";
@@ -44,6 +45,29 @@ export default function FavoritesPage({ navigate }: FavoritesPageProps) {
   const [error, setError] = useState("");
   const { busy: busyKey, run: runAction } = useAsyncAction<string>();
   const [reload, setReload] = useState(0);
+  /** 批量管理：多选后一次删除，替代逐条点星标。 */
+  const [managing, setManaging] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirmBatch, setConfirmBatch] = useState(false);
+  const [batchBusy, setBatchBusy] = useState(false);
+
+  const rowKey = (item: FavoriteItem) => `${item.siteKey}-${item.vodId}`;
+  const toggleSelected = (item: FavoriteItem) => {
+    const key = rowKey(item);
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+  };
+  const exitManaging = () => {
+    setManaging(false);
+    setSelected(new Set());
+  };
 
   /** 进详情前把收藏行的片名/封面交出去，详情页首帧不用等 detailContent。 */
   const openDetail = (item: FavoriteItem) => {
@@ -194,6 +218,44 @@ export default function FavoritesPage({ navigate }: FavoritesPageProps) {
     });
   };
 
+  /** 批量删除：逐条 toggle（与单条删除同一套后端语义），成功后一次性收起选择态。 */
+  const removeSelected = async () => {
+    setConfirmBatch(false);
+    setBatchBusy(true);
+    setError("");
+    const picked = items.filter((item) => selected.has(rowKey(item)));
+    const done: string[] = [];
+    try {
+      for (const item of picked) {
+        await api.favoritesToggle({
+          siteKey: item.siteKey,
+          vodId: item.vodId,
+          name: item.name,
+          pic: item.pic,
+          remarks: item.remarks,
+          siteName: item.siteName,
+        });
+        done.push(rowKey(item));
+      }
+      setItems((list) => list.filter((one) => !done.includes(rowKey(one))));
+      notify.success(`已移除 ${done.length} 条收藏`);
+      exitManaging();
+    } catch (err) {
+      // 部分成功也要反映到列表，不能让用户看到「还在」却已经删掉的条目。
+      if (done.length > 0) {
+        setItems((list) => list.filter((one) => !done.includes(rowKey(one))));
+        setSelected((prev) => {
+          const next = new Set(prev);
+          done.forEach((key) => next.delete(key));
+          return next;
+        });
+      }
+      setError(`批量删除未完成：${errorMessage(err)}`);
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
   return (
     <section className="page">
       <header className="page-head">
@@ -201,6 +263,39 @@ export default function FavoritesPage({ navigate }: FavoritesPageProps) {
           <h1 className="page-title">收藏</h1>
           <span className="page-meta">共 {items.length} 条</span>
         </div>
+        {items.length > 0 ? (
+          <div className="fav-toolbar">
+            {managing ? (
+              <>
+                <span className="page-meta">已选 {selected.size} 条</span>
+                <button
+                  type="button"
+                  className="btn btn--sm btn--danger"
+                  disabled={selected.size === 0 || batchBusy}
+                  onClick={() => setConfirmBatch(true)}
+                >
+                  删除选中
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  disabled={batchBusy}
+                  onClick={exitManaging}
+                >
+                  完成
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="btn btn--sm"
+                onClick={() => setManaging(true)}
+              >
+                管理
+              </button>
+            )}
+          </div>
+        ) : null}
       </header>
       <div className="page-body">
         <AsyncBoundary
@@ -209,39 +304,73 @@ export default function FavoritesPage({ navigate }: FavoritesPageProps) {
           isEmpty={items.length === 0}
           loadingLabel="正在加载收藏…"
           emptyTitle="还没有收藏任何影片"
-          emptyDescription="在影片详情页点右上角的星标即可加入收藏。"
+          emptyDescription="在影片详情弹框里点右上角星标，就能把影片收进这里。"
           emptyIcon={Star}
           onRetry={() => setReload((value) => value + 1)}
           emptyAction={<GoHomeButton navigate={navigate} />}
         >
           <div className="vod-grid">
-            {items.map((item) => (
-              <div className="fav-item" key={`${item.siteKey}-${item.vodId}`}>
-                <PlayButton
-                  label="播放"
-                  onPlay={() => playNow(item)}
-                />
-                <VodCard
-                  title={item.name}
-                  pic={item.pic}
-                  remarks={item.remarks}
-                  resolution={resolutions[`${item.siteKey}:${item.vodId}`]}
-                  sub={item.siteName}
-                  doubanTitle={item.name}
-                  onOpen={() => openDetail(item)}
-                />
-                {/* 已收藏用实心金星表示，点它即取消——和详情页那颗星是同一套语言，
-                  比一个「×」更能说明「这条已经在收藏里」。 */}
-                <FavStar
-                  on
-                  busy={busyKey === `${item.siteKey}-${item.vodId}`}
-                  onToggle={() => void remove(item)}
-                  className="fav-item__unfav"
-                />
-              </div>
-            ))}
+            {items.map((item) => {
+              const key = rowKey(item);
+              return (
+                <div
+                  className={`fav-item${managing ? " is-managing" : ""}`}
+                  key={key}
+                >
+                  {managing ? (
+                    <button
+                      type="button"
+                      className="fav-select"
+                      aria-pressed={selected.has(key)}
+                      aria-label={`选择《${item.name}》`}
+                      onClick={() => toggleSelected(item)}
+                    >
+                      <span className="fav-select__box" aria-hidden="true" />
+                    </button>
+                  ) : (
+                    <>
+                      <PlayButton label="播放" onPlay={() => playNow(item)} />
+                      {/* 已收藏用实心金星表示，点它即取消——和详情页那颗星是同一套语言，
+                          比一个「×」更能说明「这条已经在收藏里」。 */}
+                      <FavStar
+                        on
+                        busy={busyKey === key}
+                        onToggle={() => void remove(item)}
+                        className="fav-item__unfav"
+                      />
+                    </>
+                  )}
+                  <VodCard
+                    title={item.name}
+                    pic={item.pic}
+                    remarks={item.remarks}
+                    resolution={resolutions[`${item.siteKey}:${item.vodId}`]}
+                    sub={item.siteName}
+                    doubanTitle={item.name}
+                    onOpen={
+                      managing ? () => toggleSelected(item) : () => openDetail(item)
+                    }
+                  />
+                </div>
+              );
+            })}
           </div>
+          {!managing && items.length <= 4 ? (
+            <p className="fav-hint">
+              点卡片选集或换源；点右上角「管理」可批量移除。
+            </p>
+          ) : null}
         </AsyncBoundary>
+
+        <ConfirmDialog
+          open={confirmBatch}
+          title="移除选中的收藏"
+          message={`确定移除选中的 ${selected.size} 条收藏吗？`}
+          confirmText="移除"
+          danger
+          onConfirm={() => void removeSelected()}
+          onCancel={() => setConfirmBatch(false)}
+        />
       </div>
     </section>
   );

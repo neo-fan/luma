@@ -841,7 +841,7 @@ export default function SearchPage({
             <Empty
               icon={Search}
               title="输入片名或关键词开始搜索"
-              description="默认跨全部已启用站点检索；也可以在上方选一个站点，只搜这一个。"
+              description="默认搜全部启用站点，也可在上方选单个站点。"
             />
           ) : (
             <Empty

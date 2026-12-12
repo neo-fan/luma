@@ -6,7 +6,7 @@
 [cmdk-overlay] {
   position: fixed;
   inset: 0;
-  z-index: 1200;
+  z-index: var(--z-command);
   background: rgb(4 6 11 / 78%);
   backdrop-filter: blur(10px) saturate(0.9);
 }
@@ -14,7 +14,7 @@
 [cmdk-dialog] {
   position: fixed;
   inset: 0;
-  z-index: 1201;
+  z-index: calc(var(--z-command) + 1);
   display: flex;
   align-items: flex-start;
   justify-content: center;

@@ -58,18 +58,21 @@ describe("home / search open a detail modal instead of a detail route", () => {
     expect(page).toContain('name="back"');
   });
 
-  it("detail modal stacks below the source-picker overlay", () => {
-    // 弹框里会再唤起「手动换源」面板（.overlay，z-index 1000）。弹框层级必须低于它，
-    // 否则面板被整个盖住、表现为「点换源没反应」。
-    const modalCss = read("../../src/styles/detail-modal.css");
-    const zs = [...modalCss.matchAll(/z-index:\s*(\d+)/g)].map((m) => Number(m[1]));
-    const maxModalZ = Math.max(...zs);
-    const panelsCss = read("../../src/styles/player-panels.css");
-    const overlayZ = Number(
-      panelsCss.match(/\.overlay\s*\{[^}]*z-index:\s*(\d+)/s)?.[1] ?? "0",
+  it("modal layers follow the semantic z-index scale", () => {
+    // 浮层按语义分 3 档（dialog < panel < command）。详情弹框在 dialog 档，
+    // 换源面板（.overlay）在 panel 档——弹框里再开面板才不会被盖住。
+    const base = read("../../src/styles/base.css");
+    const z = (name: string) =>
+      Number(base.match(new RegExp(`--${name}:\\s*(\\d+)`))?.[1] ?? "0");
+    expect(z("z-dialog")).toBeGreaterThan(0);
+    expect(z("z-dialog")).toBeLessThan(z("z-panel"));
+    expect(z("z-panel")).toBeLessThan(z("z-command"));
+
+    expect(read("../../src/styles/detail-modal.css")).toContain("var(--z-dialog)");
+    expect(read("../../src/styles/player-panels.css")).toMatch(
+      /\.overlay\s*\{[^}]*z-index:\s*var\(--z-panel\)/s,
     );
-    expect(overlayZ).toBeGreaterThan(0);
-    expect(maxModalZ).toBeLessThan(overlayZ);
+    expect(read("../../src/styles/command-palette.css")).toContain("var(--z-command)");
   });
 
   it("DetailModal closes before routing to play, and swaps source in place", () => {

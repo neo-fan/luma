@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { DEFAULT_EPG_URL, getEpgUrl, setEpgUrl } from "../../lib/epgSettings";
+import { notify } from "../../lib/notify";
 
 /** 电子节目单（EPG）地址导入：支持填写任意 XMLTV 节目单地址，默认预填 GitHub 仓库。 */
 export default function EpgsSection() {
   const [value, setValue] = useState(() => getEpgUrl());
-  const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
 
   const persist = (url: string, okMessage: string) => {
@@ -16,9 +16,8 @@ export default function EpgsSection() {
     }
     setEpgUrl(trimmed);
     setValue(trimmed || DEFAULT_EPG_URL);
-    setSaved(true);
-    window.setTimeout(() => setSaved(false), 2000);
-    void okMessage;
+    // 保存成功是动作结果，统一走 toast（与收藏等一致），不再用两秒就消失的行内 tip。
+    notify.success(okMessage);
   };
 
   const isDefault = (value.trim() || DEFAULT_EPG_URL) === DEFAULT_EPG_URL;
@@ -51,7 +50,6 @@ export default function EpgsSection() {
         </button>
       </div>
       {error ? <p className="tip tip--err">{error}</p> : null}
-      {saved ? <p className="tip tip--ok">已保存</p> : null}
       {isDefault ? <p className="settings-line">当前为默认节目单地址。</p> : null}
     </div>
   );
